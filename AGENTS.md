@@ -1,0 +1,55 @@
+# Contributor and agent rules
+
+NoPayDF's core promise: **documents are processed only in the browser's memory,
+never uploaded, never stored.** Every change must keep that literally true.
+
+## Non-negotiable rules
+
+- **No server code.** No API routes, serverless/edge functions, databases,
+  accounts, form handlers or webhooks. The build output is static files.
+- **No third-party requests.** Do not load scripts, fonts, styles, images, WASM
+  or data from a CDN or any other origin. Bundle it, or copy it into
+  `dist/vendor/` via `viteStaticCopy` in `vite.config.ts`.
+- **Keep the CSP strict.** `public/_headers` must keep `connect-src`,
+  `img-src`, `font-src` limited to `'self'` (plus `data:`/`blob:`) and
+  `form-action 'none'`. If a feature "needs" another origin, the feature is
+  wrong, not the policy.
+- **No persistence of user content.** No `localStorage`, `sessionStorage`,
+  IndexedDB, cookies or Cache Storage for documents, signatures, form data,
+  search/redaction terms or settings derived from documents. Keep state in
+  memory (zustand / module variables). Libraries that cache by default must be
+  configured not to (e.g. Tesseract `cacheMethod: "none"`).
+- **No telemetry.** No analytics, error-reporting services or beacons.
+- **Permissive licenses only (MIT, BSD, Apache-2.0, MPL-2.0, OFL).** No GPL/AGPL
+  dependencies (that rules out MuPDF and Ghostscript).
+- Verify with `npm run build && npm run preview`: the preview server applies the
+  production headers, so CSP violations show up in the console.
+
+## Architecture
+
+- `src/engine/` is the framework-agnostic PDF core (pdf.js render, pdf-lib
+  export); no React imports, so it can later move into a shared package for the
+  SDK. pdf.js is browser-only: import `@/engine/render` dynamically, never at
+  module scope of a route. Pass `PDFJS_ASSETS` to every `getDocument` call.
+- `src/editor/registry.ts` is the single registry of tools/commands; tool rail,
+  shortcuts and command palette read from it — register new features there.
+- Editor state lives in `src/store/editor.ts` (zustand); page/annotation edits
+  go through `commit()` so undo/redo stays complete.
+- Existing PDF content is not rewritten in place yet: edited text and replaced
+  images are new content drawn over a white `cover` rect. (Roadmap: real
+  content-stream editing with the PDFium engine.)
+- Existing AcroForm fields are filled through `OpenDoc.formValues` (keyed by
+  `formKey(srcId, name)`) and written via pdf-lib on save; `buildPdf` copies
+  each source's pages in one pass and rebuilds the AcroForm so multi-page fields
+  survive.
+- Headers/footers, page numbers, Bates and watermarks are doc-level
+  `decorations`, resolved per page by pure helpers in
+  `src/engine/decorations.ts` (tested) and used by both preview and export.
+- `src/tools/catalog.ts` is the single source for hub tools; `/tools`,
+  `/tools/$slug` pages, FAQ, `scripts/postbuild.mjs` (pre-rendered metadata +
+  sitemap) and "Continue with…" chaining are all generated from it — add tools
+  there, not as new route files.
+- Hub tool logic lives in `src/tools/runners.ts` (browser-only, dynamically
+  imported).
+- Files move between tools and into the editor via the in-memory `useHandoff`
+  store (`src/tools/handoff.ts`), never via URLs or storage.

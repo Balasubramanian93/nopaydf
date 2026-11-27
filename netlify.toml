@@ -1,0 +1,14 @@
+# Static deploy: no functions, no edge functions, no forms, no server code.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Single-page app: unknown paths fall back to the app shell (pre-rendered
+# tool pages in dist/tools/<slug>/index.html are served first when they exist).
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
