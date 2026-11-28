@@ -15,7 +15,10 @@ import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EditorRouteImport } from './routes/editor'
 import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SendRouteImport } from './routes/send'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
+import { Route as EnvelopeIdRouteImport } from './routes/envelope.$id'
+import { Route as SignIdRouteImport } from './routes/sign.$id'
 import { Route as ToolsIndexRouteImport } from './routes/tools.index'
 import { Route as ToolsSlugRouteImport } from './routes/tools.$slug'
 
@@ -49,9 +52,24 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SendRoute = SendRouteImport.update({
+  id: '/send',
+  path: '/send',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkflowsRoute = WorkflowsRouteImport.update({
   id: '/workflows',
   path: '/workflows',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EnvelopeIdRoute = EnvelopeIdRouteImport.update({
+  id: '/envelope/$id',
+  path: '/envelope/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignIdRoute = SignIdRouteImport.update({
+  id: '/sign/$id',
+  path: '/sign/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ToolsIndexRoute = ToolsIndexRouteImport.update({
@@ -72,7 +90,10 @@ export interface FileRoutesByFullPath {
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
+  '/send': typeof SendRoute
   '/workflows': typeof WorkflowsRoute
+  '/envelope/$id': typeof EnvelopeIdRoute
+  '/sign/$id': typeof SignIdRoute
   '/tools/$slug': typeof ToolsSlugRoute
   '/tools/': typeof ToolsIndexRoute
 }
@@ -83,7 +104,10 @@ export interface FileRoutesByTo {
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
+  '/send': typeof SendRoute
   '/workflows': typeof WorkflowsRoute
+  '/envelope/$id': typeof EnvelopeIdRoute
+  '/sign/$id': typeof SignIdRoute
   '/tools/$slug': typeof ToolsSlugRoute
   '/tools': typeof ToolsIndexRoute
 }
@@ -95,7 +119,10 @@ export interface FileRoutesById {
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
+  '/send': typeof SendRoute
   '/workflows': typeof WorkflowsRoute
+  '/envelope/$id': typeof EnvelopeIdRoute
+  '/sign/$id': typeof SignIdRoute
   '/tools/$slug': typeof ToolsSlugRoute
   '/tools/': typeof ToolsIndexRoute
 }
@@ -108,7 +135,10 @@ export interface FileRouteTypes {
     | '/editor'
     | '/features'
     | '/privacy'
+    | '/send'
     | '/workflows'
+    | '/envelope/$id'
+    | '/sign/$id'
     | '/tools/$slug'
     | '/tools/'
   fileRoutesByTo: FileRoutesByTo
@@ -119,7 +149,10 @@ export interface FileRouteTypes {
     | '/editor'
     | '/features'
     | '/privacy'
+    | '/send'
     | '/workflows'
+    | '/envelope/$id'
+    | '/sign/$id'
     | '/tools/$slug'
     | '/tools'
   id:
@@ -130,7 +163,10 @@ export interface FileRouteTypes {
     | '/editor'
     | '/features'
     | '/privacy'
+    | '/send'
     | '/workflows'
+    | '/envelope/$id'
+    | '/sign/$id'
     | '/tools/$slug'
     | '/tools/'
   fileRoutesById: FileRoutesById
@@ -142,7 +178,10 @@ export interface RootRouteChildren {
   EditorRoute: typeof EditorRoute
   FeaturesRoute: typeof FeaturesRoute
   PrivacyRoute: typeof PrivacyRoute
+  SendRoute: typeof SendRoute
   WorkflowsRoute: typeof WorkflowsRoute
+  EnvelopeIdRoute: typeof EnvelopeIdRoute
+  SignIdRoute: typeof SignIdRoute
   ToolsSlugRoute: typeof ToolsSlugRoute
   ToolsIndexRoute: typeof ToolsIndexRoute
 }
@@ -191,11 +230,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/send': {
+      id: '/send'
+      path: '/send'
+      fullPath: '/send'
+      preLoaderRoute: typeof SendRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workflows': {
       id: '/workflows'
       path: '/workflows'
       fullPath: '/workflows'
       preLoaderRoute: typeof WorkflowsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/envelope/$id': {
+      id: '/envelope/$id'
+      path: '/envelope/$id'
+      fullPath: '/envelope/$id'
+      preLoaderRoute: typeof EnvelopeIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign/$id': {
+      id: '/sign/$id'
+      path: '/sign/$id'
+      fullPath: '/sign/$id'
+      preLoaderRoute: typeof SignIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tools/': {
@@ -222,7 +282,10 @@ const rootRouteChildren: RootRouteChildren = {
   EditorRoute: EditorRoute,
   FeaturesRoute: FeaturesRoute,
   PrivacyRoute: PrivacyRoute,
+  SendRoute: SendRoute,
   WorkflowsRoute: WorkflowsRoute,
+  EnvelopeIdRoute: EnvelopeIdRoute,
+  SignIdRoute: SignIdRoute,
   ToolsSlugRoute: ToolsSlugRoute,
   ToolsIndexRoute: ToolsIndexRoute,
 }

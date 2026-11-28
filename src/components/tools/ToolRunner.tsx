@@ -93,9 +93,9 @@ export function ToolRunner({ tool }: { tool: ToolEntry }) {
     });
 
   async function run() {
-    if (tool.runtime === "editor") {
+    if (tool.runtime === "editor" || tool.runtime === "page") {
       useHandoff.getState().put(files.slice(0, 1), tool.slug);
-      navigate({ to: "/editor" });
+      navigate({ to: tool.runtime === "page" ? (tool.href ?? "/") : "/editor" });
       return;
     }
     setStep("working");
@@ -165,7 +165,7 @@ export function ToolRunner({ tool }: { tool: ToolEntry }) {
   const visibleOpts = tool.options.filter(
     (o) => !o.showIf || String(opts[o.showIf[0]]) === o.showIf[1],
   );
-  const canBatch = !tool.multiInput && tool.runtime !== "editor";
+  const canBatch = !tool.multiInput && tool.runtime === "browser";
 
   return (
     <div className="overflow-hidden rounded-3xl border bg-card shadow-soft">
@@ -326,7 +326,9 @@ export function ToolRunner({ tool }: { tool: ToolEntry }) {
                   <p className="rounded-xl bg-muted/60 p-4 text-sm text-muted-foreground">
                     {tool.runtime === "editor"
                       ? "This tool opens your file in the full editor."
-                      : "No settings needed — just run it."}
+                      : tool.runtime === "page"
+                        ? "Next you'll add signers and place their fields."
+                        : "No settings needed — just run it."}
                   </p>
                 )}
                 {visibleOpts.map((o) => (
@@ -400,7 +402,11 @@ export function ToolRunner({ tool }: { tool: ToolEntry }) {
                 onClick={run}
                 disabled={!files.length || (tool.slug === "compare-pdf" && files.length < 2)}
               >
-                {tool.runtime === "editor" ? "Open in editor" : tool.name}
+                {tool.runtime === "editor"
+                  ? "Open in editor"
+                  : tool.runtime === "page"
+                    ? "Continue"
+                    : tool.name}
                 <ArrowRight className="size-4" />
               </Button>
             </div>

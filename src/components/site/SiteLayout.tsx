@@ -5,6 +5,7 @@ import { Logo } from "./Logo";
 
 const nav = [
   { to: "/tools", label: "Tools" },
+  { to: "/send", label: "Get signatures" },
   { to: "/workflows", label: "Workflows" },
   { to: "/features", label: "Features" },
   { to: "/compare", label: "Compare" },
@@ -53,7 +54,8 @@ export function SiteLayout({ children }: { children: ReactNode }) {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-10 text-sm text-muted-foreground md:flex-row md:justify-between">
           <Logo />
           <p>
-            Free and open source (MIT). Your files are processed in your browser and never uploaded.
+            Free and open source (MIT). Tools process files in your browser and never upload them;
+            signing requests are end-to-end encrypted.
           </p>
         </div>
       </footer>

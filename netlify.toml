@@ -1,4 +1,6 @@
-# Static deploy: no functions, no edge functions, no forms, no server code.
+# The site is static. The only server code is the e-sign relay in
+# netlify/functions (stores end-to-end encrypted envelopes; see
+# netlify/lib/esign.ts). No forms, no identity, no analytics.
 [build]
   command = "npm run build"
   publish = "dist"
@@ -6,8 +8,13 @@
 [build.environment]
   NODE_VERSION = "22"
 
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
 # Single-page app: unknown paths fall back to the app shell (pre-rendered
 # tool pages in dist/tools/<slug>/index.html are served first when they exist).
+# /api/* is handled by the api function (its config.path takes precedence).
 [[redirects]]
   from = "/*"
   to = "/index.html"

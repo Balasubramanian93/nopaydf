@@ -67,8 +67,25 @@ browser. Phases are ordered so each one ships something usable.
 - [ ] Toolbar configuration, themes, RTL, i18n, events and programmatic API
 - [ ] Documentation site and playground
 
+## E-signatures (DocuSign / BoldSign / Adobe Sign parity)
+
+- [x] Send for signature: multiple signers, sequential or parallel routing
+- [x] Fields: signature, initials, date signed, name, email, text, checkbox
+- [x] Typed / drawn / uploaded signatures, consent step, decline with reason
+- [x] Email invites (Resend), sequential "your turn" emails, reminders, cancel,
+      expiry, completion emails; copy-link fallback
+- [x] Sender tracking page with status and activity, no account needed
+- [x] Certificate of completion with audit trail; PAdES-sealed final PDF
+- [x] End-to-end encryption; relay stores ciphertext only; auto-deletion
+- [ ] Show earlier signers' signatures to later signers while signing
+- [ ] Templates and reusable roles; bulk send
+- [ ] Signer authentication: access code, SMS one-time code
+- [ ] Signer attachments, dropdown and radio fields, conditional fields
+- [ ] In-person signing, delegation / reassignment
+- [ ] Branding (logo, colours) on emails and signing pages
+- [ ] AATL-trusted seal certificate option (green check in Acrobat)
+
 ## Not planned (by design)
 
-- Server-side processing of any kind, accounts, cloud storage, telemetry.
-- Multi-party features (shared review, signing workflows) only if they can be
-  built end-to-end encrypted, so no server ever sees document content.
+- Server-side processing of document content, accounts, cloud storage, telemetry.
+- Anything that would let the e-sign relay read documents, names or emails.

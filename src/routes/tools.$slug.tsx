@@ -116,7 +116,9 @@ function ToolPage() {
             <p className="mx-auto mt-3 max-w-xl text-lg text-muted-foreground">{t.tagline}</p>
             <p className="mt-4 inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
               <ShieldCheck className="size-3.5 text-success" />
-              Runs in your browser · files never uploaded
+              {t.runtime === "page"
+                ? "End-to-end encrypted · we can't read your document"
+                : "Runs in your browser · files never uploaded"}
             </p>
           </div>
           <ToolRunner tool={t} />

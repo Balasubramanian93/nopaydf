@@ -14,6 +14,7 @@ import {
   Lock,
   Unlock,
   Signature,
+  Send,
   KeyRound,
   BadgeCheck,
   PencilLine,
@@ -39,7 +40,7 @@ import {
 
 export type Category =
   "organize" | "optimize" | "security" | "edit" | "convert-from" | "convert-to";
-export type Runtime = "browser" | "editor";
+export type Runtime = "browser" | "editor" | "page";
 
 export type OptionValue = string | number | boolean | File | null;
 
@@ -104,6 +105,8 @@ export interface ToolEntry {
   acceptLabel: string;
   /** Tool needs several files at once (merge, compare, images → PDF) */
   multiInput?: boolean;
+  /** runtime "page": where the tool continues (the chosen file is handed over). */
+  href?: string;
   options: OptionDef[];
   steps: [string, string, string];
   faqs: { q: string; a: string }[];
@@ -747,6 +750,40 @@ const draft: Draft[] = [
     ],
   },
   {
+    slug: "request-signatures",
+    name: "Request signatures",
+    headline: "Get a PDF signed by others — free",
+    tagline: "Send for signature like DocuSign: private links, signing order, audit trail.",
+    description:
+      "Send a PDF for e-signature free. Place fields for each signer, they sign from a private link with no account, and everyone gets the sealed PDF with a certificate of completion. End-to-end encrypted.",
+    category: "security",
+    icon: Send,
+    runtime: "page",
+    href: "/send",
+    accept: PDF,
+    acceptLabel: "the PDF to be signed",
+    options: [],
+    related: ["digital-signature", "verify-signatures", "sign-pdf"],
+    faqs: [
+      {
+        q: "How is this different from DocuSign or BoldSign?",
+        a: "The workflow is the same — signers in order or in parallel, signature/initials/date/name/text/checkbox fields, reminders, decline, cancel, a certificate of completion with an audit trail, and a tamper-evident seal. The differences: it's free, nobody needs an account, and the document is end-to-end encrypted so our server can't read it.",
+      },
+      {
+        q: "Is my document uploaded?",
+        a: "Yes — it has to reach your signers — but only after it's encrypted in your browser. The key is part of each private link (after the #), which browsers never send to the server. Our server stores ciphertext plus the audit trail (timestamps and IP addresses) and deletes everything 30 days after completion. When we email a link for you, it passes through our email provider in transit; copy the links yourself if you'd rather it didn't.",
+      },
+      {
+        q: "Do signers need an account?",
+        a: "No. Each signer opens their personal link, adopts a signature (typed, drawn or uploaded), fills in their fields and finishes. Everyone gets the completed PDF.",
+      },
+      {
+        q: "Are these signatures legally valid?",
+        a: "They are electronic signatures with a consent step, a certificate of completion and a sealed document, which many jurisdictions accept for most everyday agreements (for example under the US ESIGN Act and EU eIDAS simple electronic signatures). Some documents need stricter forms of signature; check what applies to yours.",
+      },
+    ],
+  },
+  {
     slug: "digital-signature",
     name: "Digitally sign PDF",
     headline: "Digitally sign a PDF with your certificate",
@@ -1216,18 +1253,22 @@ export const TOOLS: ToolEntry[] = draft.map((t) => {
     `Drop ${t.acceptLabel} into the box above, or tap to choose${t.slug === "scan-to-pdf" ? " / take photos" : ""}.`,
     t.runtime === "editor"
       ? "Open the file in the editor and make your changes."
-      : options.length
-        ? "Adjust the options to suit your document."
-        : "Review the file list — no settings needed.",
+      : t.runtime === "page"
+        ? "Add the people who need to sign and place their fields on the document."
+        : options.length
+          ? "Adjust the options to suit your document."
+          : "Review the file list — no settings needed.",
     t.runtime === "editor"
       ? "Save to download the finished PDF."
-      : "Click the button and download your result.",
+      : t.runtime === "page"
+        ? "Send it: each signer gets a private link, and everyone receives the sealed PDF when all have signed."
+        : "Click the button and download your result.",
   ];
   const faqs = [
     { q: `How do I use ${t.name}?`, a: `${steps[0]} ${steps[1]} ${steps[2]}` },
     ...(t.faqs ?? []),
-    privacyFaq(t.name),
-    ...(t.runtime === "editor" || t.multiInput ? [] : [batchFaq(t.name)]),
+    ...(t.runtime === "page" ? [] : [privacyFaq(t.name)]),
+    ...(t.runtime !== "browser" || t.multiInput ? [] : [batchFaq(t.name)]),
     {
       q: `Is ${t.name} free?`,
       a: `Yes, ${t.name} is free to use with no watermark and no account required.`,

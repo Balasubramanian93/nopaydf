@@ -3,10 +3,20 @@
 NoPayDF's core promise: **documents are processed only in the browser's memory,
 never uploaded, never stored.** Every change must keep that literally true.
 
+The single exception is **Request signatures** (`/send`, `/sign/$id`,
+`/envelope/$id`), which must move a document between people. It uses the
+`/api` relay in `netlify/`, and only ever sends ciphertext: documents,
+payloads and submissions are encrypted in the browser (`src/esign/crypto.ts`)
+with keys that live in link fragments. Links that a signer forwards are sealed to
+the server mail key. The relay may store hashes, timestamps and IPs for the audit
+trail — never plaintext content, names or emails.
+
 ## Non-negotiable rules
 
-- **No server code.** No API routes, serverless/edge functions, databases,
-  accounts, form handlers or webhooks. The build output is static files.
+- **No server code** beyond the e-sign relay. No other API routes, functions,
+  databases, accounts, form handlers or webhooks; tools must never call `/api`.
+  Relay changes need tests in `netlify/lib/esign.test.ts` and must keep it
+  zero-knowledge (no keys, no plaintext at rest).
 - **No third-party requests.** Do not load scripts, fonts, styles, images, WASM
   or data from a CDN or any other origin. Bundle it, or copy it into
   `dist/vendor/` via `viteStaticCopy` in `vite.config.ts`.

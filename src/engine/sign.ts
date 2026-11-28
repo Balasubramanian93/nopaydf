@@ -59,7 +59,7 @@ export interface Credential {
   validTo: Date;
 }
 
-const bytesToBinary = (b: Uint8Array) => {
+export const bytesToBinary = (b: Uint8Array) => {
   let s = "";
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return s;
@@ -142,7 +142,7 @@ const attribute = (oid: string, value: forge.asn1.Asn1) =>
     asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, [value]),
   ]);
 
-function buildCms(digest: string /* binary */, cred: Credential) {
+export function buildCms(digest: string /* binary */, cred: Credential) {
   const certDer = asn1.toDer(forge.pki.certificateToAsn1(cred.cert)).getBytes();
   const certHash = forge.md.sha256.create().update(certDer).digest().getBytes();
   const attrs = [
@@ -325,9 +325,49 @@ export interface SignOptions {
   reason?: string | undefined;
   location?: string;
   contact?: string;
+  /** First line of the visible box (default: "Digitally signed by <name>"). */
+  label?: string;
 }
 
-export async function signPdf(input: Uint8Array, cred: Credential, o: SignOptions) {
+/**
+ * Produces the CMS for a SHA-256 digest of the signed byte ranges. A local
+ * credential signs in the browser; a remote signer (e.g. the e-sign seal)
+ * only ever receives the digest, never the document.
+ */
+export interface Signer {
+  name: string;
+  sign(digest: Uint8Array): Promise<string /* DER, binary string */>;
+}
+export const localSigner = (cred: Credential): Signer => ({
+  name: cred.name,
+  sign: async (digest) => buildCms(bytesToBinary(digest), cred),
+});
+
+/** Credential from PEM strings (server-side seal). */
+export function credentialFromPem(
+  keyPem: string,
+  certPem: string,
+  chainPem: string[] = [],
+): Credential {
+  const key = forge.pki.privateKeyFromPem(keyPem) as forge.pki.rsa.PrivateKey;
+  const cert = forge.pki.certificateFromPem(certPem);
+  return {
+    key,
+    cert,
+    chain: chainPem.map((p) => forge.pki.certificateFromPem(p)),
+    name: commonName(cert),
+    validFrom: cert.validity.notBefore,
+    validTo: cert.validity.notAfter,
+  };
+}
+
+export async function signPdf(
+  input: Uint8Array,
+  credOrSigner: Credential | Signer,
+  o: SignOptions,
+) {
+  const signer: Signer = "sign" in credOrSigner ? credOrSigner : localSigner(credOrSigner);
+  const cred = { name: signer.name };
   const doc = await PDFDocument.load(input, { updateMetadata: false });
   if (doc.isEncrypted) throw new Error("Unlock this PDF before signing it.");
   const ctx = doc.context;
@@ -389,7 +429,7 @@ export async function signPdf(input: Uint8Array, cred: Credential, o: SignOption
       return t + "...";
     };
     const lines: { text: string; bold: boolean; size: number }[] = [
-      { text: `Digitally signed by ${cred.name}`, bold: true, size: 9 },
+      { text: o.label ?? `Digitally signed by ${cred.name}`, bold: true, size: 9 },
       { text: `Date: ${now.toLocaleString()}`, bold: false, size: 8 },
       ...(o.reason ? [{ text: `Reason: ${o.reason}`, bold: false, size: 8 }] : []),
       ...(o.location ? [{ text: `Location: ${o.location}`, bold: false, size: 8 }] : []),
@@ -499,7 +539,7 @@ export async function signPdf(input: Uint8Array, cred: Credential, o: SignOption
   signed.set(bytes.subarray(0, br[1]), 0);
   signed.set(bytes.subarray(br[2]!), br[1]);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", signed as BufferSource));
-  const cms = buildCms(bytesToBinary(digest), cred);
+  const cms = await signer.sign(digest);
   if (cms.length > SIG_BYTES) throw new Error("The certificate chain is too large to embed.");
   const hex = forge.util.bytesToHex(cms).padEnd(SIG_BYTES * 2, "0");
   bytes.set(enc.encode(hex), start + 1);

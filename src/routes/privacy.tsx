@@ -14,7 +14,7 @@ export const Route = createFileRoute("/privacy")({
 const facts: [string, string][] = [
   [
     "Your files are never uploaded",
-    "Every tool and the editor run as code inside your browser tab. PDFs are read into memory, processed there, and handed back to you as a download. NoPayDF has no server that receives files — the site is a set of static files.",
+    "Every tool and the editor run as code inside your browser tab. PDFs are read into memory, processed there, and handed back to you as a download. The only feature that sends anything to our server is Request signatures — see below.",
   ],
   [
     "Nothing is stored",
@@ -22,7 +22,7 @@ const facts: [string, string][] = [
   ],
   [
     "The browser enforces it",
-    "Every page is served with a Content-Security-Policy whose connect-src is limited to this site, and this site accepts no uploads. Your browser therefore refuses to send data to any other server, even if code tried to. You can check this yourself in your browser's developer tools (Network tab) while you work.",
+    "Every page is served with a Content-Security-Policy whose connect-src is limited to this site, so your browser refuses to send data to any other server, even if code tried to. The tools never call our server at all; you can check this in your browser's developer tools (Network tab) while you work.",
   ],
   [
     "No accounts, analytics or trackers",
@@ -53,6 +53,40 @@ function Privacy() {
               <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{body}</p>
             </section>
           ))}
+          <section className="border-t pt-6">
+            <h2 className="font-display text-2xl">Requesting signatures</h2>
+            <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground">
+              <p>
+                Getting a document signed by other people means it has to reach them, so this one
+                feature uses our server — but only as a relay for encrypted data:
+              </p>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  Before anything is uploaded, your browser encrypts the PDF, the signer names and
+                  emails, the fields and every signature (AES-256-GCM). The key exists only in the
+                  signing links, after the <code>#</code>, which browsers never send to servers. Our
+                  server stores ciphertext it cannot read.
+                </li>
+                <li>
+                  The server keeps an audit trail for the certificate of completion: timestamps, IP
+                  addresses of signers and hashes of the encrypted files.
+                </li>
+                <li>
+                  To email a link for you, the link and the recipient's address pass through our
+                  server and our email provider (Resend) while the email is sent; we don't store
+                  them. If you'd rather they didn't, copy the links and send them yourself.
+                </li>
+                <li>
+                  The completed document is sealed with a digital signature. The seal is created
+                  from a fingerprint (hash) of the file — the server never sees the document.
+                </li>
+                <li>
+                  Everything is deleted automatically: 30 days after completion, 7 days after a
+                  request is declined, cancelled or expires.
+                </li>
+              </ul>
+            </div>
+          </section>
           <section className="border-t pt-6">
             <h2 className="font-display text-2xl">What the web host can see</h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">

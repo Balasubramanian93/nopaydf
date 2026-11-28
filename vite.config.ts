@@ -5,11 +5,13 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import { VitePWA } from "vite-plugin-pwa";
 import { readFileSync } from "node:fs";
+import { esignDevApi } from "./netlify/lib/dev-plugin";
 
-// NoPayDF is a fully static site: there is no server code. Everything the app
-// needs at runtime (pdf.js worker, OCR engine + language data, fonts) is bundled
-// and served from the same origin, so the Content-Security-Policy can forbid
-// every outbound connection. See public/_headers.
+// NoPayDF is a static site plus one same-origin relay for end-to-end encrypted
+// signing envelopes (/api, netlify/functions). Everything the app needs at
+// runtime (pdf.js worker, OCR engine + language data, fonts) is bundled and
+// served from the same origin, so the Content-Security-Policy can forbid every
+// outbound connection. See public/_headers.
 
 /** The "/*" block of public/_headers, so `vite preview` enforces the same policy as production. */
 function siteHeaders(): Record<string, string> {
@@ -38,6 +40,7 @@ const flat = { stripBase: true } as const;
 export default defineConfig({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
+    esignDevApi(),
     react(),
     tailwindcss(),
     viteStaticCopy({

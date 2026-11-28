@@ -28,7 +28,7 @@ const highlights = [
   {
     icon: Lock,
     title: "Nothing leaves your device",
-    body: "No servers receive your files, no accounts, no cookies, no analytics. The browser itself is told to block uploads.",
+    body: "Every tool runs in your browser — no uploads, accounts, cookies or analytics. Signing requests, which must reach other people, are end-to-end encrypted.",
   },
   {
     icon: Highlighter,
@@ -71,7 +71,8 @@ function Home() {
           <p className="mt-8 max-w-xl text-lg text-muted-foreground">
             NoPayDF is a free, open-source workspace for reading, marking up and reshaping PDFs. It
             runs entirely in your browser's memory: your files are never uploaded, never stored, and
-            gone when you close the tab.
+            gone when you close the tab. Need others to sign? Send it like DocuSign — free and
+            end-to-end encrypted.
           </p>
           <div className="mt-10 flex flex-wrap gap-3">
             <Button size="lg" asChild>
