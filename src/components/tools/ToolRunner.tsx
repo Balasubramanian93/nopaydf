@@ -365,6 +365,14 @@ export function ToolRunner({ tool }: { tool: ToolEntry }) {
                         onChange={(e) => setOpts({ ...opts, [o.key]: e.target.value })}
                       />
                     )}
+                    {o.type === "file" && (
+                      <Input
+                        id={`o-${o.key}`}
+                        type="file"
+                        accept={o.accept}
+                        onChange={(e) => setOpts({ ...opts, [o.key]: e.target.files?.[0] ?? null })}
+                      />
+                    )}
                     {o.type === "number" && (
                       <Input
                         id={`o-${o.key}`}

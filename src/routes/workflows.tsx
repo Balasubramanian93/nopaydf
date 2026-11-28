@@ -42,7 +42,8 @@ function Workflows() {
       t.runtime === "browser" &&
       !t.multiInput &&
       ["optimize", "edit", "security"].includes(t.category) &&
-      t.slug !== "compare-pdf",
+      !["compare-pdf", "verify-signatures"].includes(t.slug) &&
+      !t.options.some((o) => o.type === "file"),
   );
   async function run() {
     setBusy(true);

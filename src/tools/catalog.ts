@@ -14,6 +14,8 @@ import {
   Lock,
   Unlock,
   Signature,
+  KeyRound,
+  BadgeCheck,
   PencilLine,
   Highlighter,
   EyeOff,
@@ -39,7 +41,18 @@ export type Category =
   "organize" | "optimize" | "security" | "edit" | "convert-from" | "convert-to";
 export type Runtime = "browser" | "editor";
 
+export type OptionValue = string | number | boolean | File | null;
+
 export type OptionDef =
+  | {
+      key: string;
+      label: string;
+      type: "file";
+      accept: string;
+      default: null;
+      help?: string;
+      showIf?: [string, string];
+    }
   | {
       key: string;
       label: string;
@@ -374,7 +387,7 @@ const draft: Draft[] = [
     headline: "Compress PDF file size",
     tagline: "Shrink PDFs for email and upload.",
     description:
-      "Compress PDF files online. Reduce PDF size with low, medium, high or custom DPI compression while keeping documents readable.",
+      "Compress PDF files online. Shrink images and repack the file while text, links and forms stay intact. Free, private, no upload.",
     category: "optimize",
     icon: Minimize2,
     runtime: "browser",
@@ -388,27 +401,32 @@ const draft: Draft[] = [
         type: "select",
         default: "medium",
         choices: [
-          { value: "low", label: "Low — best quality (150 DPI)" },
-          { value: "medium", label: "Medium — balanced (110 DPI)" },
-          { value: "high", label: "High — smallest file (72 DPI)" },
-          { value: "custom", label: "Custom DPI" },
+          { value: "low", label: "Light — best quality (images at 200 DPI)" },
+          { value: "medium", label: "Recommended — balanced (images at 150 DPI)" },
+          { value: "high", label: "Strong — smaller file (images at 100 DPI)" },
+          { value: "custom", label: "Custom image DPI" },
+          { value: "max", label: "Maximum — pages become images (text not selectable)" },
         ],
       },
       {
         key: "dpi",
         label: "DPI",
         type: "number",
-        default: 120,
+        default: 150,
         min: 36,
-        max: 300,
+        max: 600,
         showIf: ["level", "custom"],
       },
-      { key: "gray", label: "Convert to grayscale", type: "toggle", default: false },
+      { key: "gray", label: "Convert images to grayscale", type: "toggle", default: false },
     ],
     faqs: [
       {
         q: "Will text stay selectable after compression?",
-        a: "Compression re-renders each page as an optimized image, so text becomes part of the picture. Run OCR afterwards if you need searchable text again.",
+        a: 'Yes. Compression resamples and re-encodes images and repacks the file structure, so text, links, form fields and bookmarks stay exactly as they were. Only the "Maximum" level turns pages into images.',
+      },
+      {
+        q: "Why didn't my file get much smaller?",
+        a: "Files that are mostly text or vector graphics are usually already compact. The biggest savings come from PDFs with large photos or scans. If the result would be larger than the original, you get the original back.",
       },
     ],
   },
@@ -720,7 +738,112 @@ const draft: Draft[] = [
     accept: PDF,
     acceptLabel: "a PDF",
     options: [],
-    related: ["flatten-pdf", "protect-pdf", "compress-pdf"],
+    related: ["digital-signature", "flatten-pdf", "protect-pdf"],
+    faqs: [
+      {
+        q: "Is this a legally binding signature?",
+        a: "A drawn or typed signature is an electronic signature, which many countries accept for everyday agreements. If you need a certificate-based digital signature that proves who signed and that nothing changed afterwards, use Digitally sign PDF.",
+      },
+    ],
+  },
+  {
+    slug: "digital-signature",
+    name: "Digitally sign PDF",
+    headline: "Digitally sign a PDF with your certificate",
+    tagline: "Certificate-based (PAdES) signatures from your .p12 / .pfx file.",
+    description:
+      "Digitally sign PDF files with your own certificate (.p12 / .pfx). PAdES signatures that Adobe Acrobat and other readers can verify, created entirely in your browser.",
+    category: "security",
+    icon: KeyRound,
+    runtime: "browser",
+    accept: PDF,
+    acceptLabel: "a PDF",
+    related: ["verify-signatures", "sign-pdf", "protect-pdf"],
+    options: [
+      {
+        key: "cert",
+        label: "Your certificate (.p12 or .pfx)",
+        type: "file",
+        accept: ".p12,.pfx,application/x-pkcs12",
+        default: null,
+        help: "Read in this tab only. It is never uploaded or stored.",
+      },
+      { key: "password", label: "Certificate password", type: "password", default: "" },
+      { key: "visible", label: "Show a visible signature box", type: "toggle", default: true },
+      {
+        key: "page",
+        label: "Signature page",
+        type: "select",
+        default: "last",
+        choices: [
+          { value: "last", label: "Last page" },
+          { value: "first", label: "First page" },
+        ],
+        showIf: ["visible", "true"],
+      },
+      {
+        key: "position",
+        label: "Position",
+        type: "select",
+        default: "bottom-right",
+        choices: [
+          { value: "bottom-right", label: "Bottom right" },
+          { value: "bottom-left", label: "Bottom left" },
+          { value: "top-right", label: "Top right" },
+          { value: "top-left", label: "Top left" },
+        ],
+        showIf: ["visible", "true"],
+      },
+      {
+        key: "reason",
+        label: "Reason (optional)",
+        type: "text",
+        default: "",
+        placeholder: "e.g. I approve this document",
+      },
+      {
+        key: "location",
+        label: "Location (optional)",
+        type: "text",
+        default: "",
+        placeholder: "e.g. Chennai, India",
+      },
+    ],
+    faqs: [
+      {
+        q: "What kind of signature is this?",
+        a: "A PAdES (ETSI.CAdES.detached) digital signature with a SHA-256 hash, added as an incremental update so earlier signatures stay valid. Any change to the document afterwards is detected by PDF readers.",
+      },
+      {
+        q: "Where do I get a certificate?",
+        a: "From a certificate authority, your employer, or a national e-ID scheme. Export it with its private key as a .p12 or .pfx file. RSA keys are supported. Certificates from an Adobe-trusted (AATL) authority show as trusted in Acrobat; self-signed ones show as signed but with unknown identity.",
+      },
+      {
+        q: "Is my certificate safe?",
+        a: "Yes. The certificate file and password are read into this browser tab's memory, used once to sign, and discarded. Nothing is uploaded or stored.",
+      },
+    ],
+  },
+  {
+    slug: "verify-signatures",
+    name: "Validate signatures",
+    headline: "Check the digital signatures in a PDF",
+    tagline: "See who signed and whether the file changed since.",
+    description:
+      "Validate PDF digital signatures in your browser: see who signed, when, and whether the document was modified after signing. No upload.",
+    category: "security",
+    icon: BadgeCheck,
+    runtime: "browser",
+    accept: PDF,
+    acceptLabel: "a signed PDF",
+    related: ["digital-signature", "sign-pdf", "compare-pdf"],
+    options: [],
+    faqs: [
+      {
+        q: "What does the check cover?",
+        a: "For every signature it checks that the signed bytes are unchanged and that the cryptographic signature matches the embedded certificate. It does not contact certificate authorities, so trust and revocation status are not checked — that would require sending data to outside servers.",
+      },
+    ],
   },
   {
     slug: "protect-pdf",
@@ -1108,7 +1231,4 @@ export const chainTargets = (outputIsPdf: boolean, exclude: string) =>
     (t) => outputIsPdf && t.accept.includes("pdf") && !t.multiInput && t.slug !== exclude,
   );
 export const defaultOptions = (t: ToolEntry) =>
-  Object.fromEntries(t.options.map((o) => [o.key, o.default])) as Record<
-    string,
-    string | number | boolean
-  >;
+  Object.fromEntries(t.options.map((o) => [o.key, o.default])) as Record<string, OptionValue>;

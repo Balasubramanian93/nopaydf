@@ -66,10 +66,35 @@ type OptKey =
   | "title"
   | "to"
   | "top";
-export type Opts = Partial<Record<OptKey | (string & {}), string | number | boolean>> & {
-  [K in OptKey]?: string | number | boolean;
+export type Opts = Partial<
+  Record<OptKey | (string & {}), string | number | boolean | File | null>
+> & {
+  [K in OptKey]?: string | number | boolean | File | null;
 };
 export type Progress = (pct: number, label?: string) => void;
+
+// Characters the standard 14 fonts (WinAnsiEncoding) can draw, beyond Latin-1.
+const WINANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+const LOOKALIKE: Record<string, string> = {
+  "\u2212": "-",
+  "\u2010": "-",
+  "\u2011": "-",
+  "\u00AD": "-",
+  "\t": "    ",
+  "\u2002": " ",
+  "\u2003": " ",
+  "\u2009": " ",
+  "\u202F": " ",
+};
+/** Make text drawable with a standard font: keep WinAnsi characters, map lookalikes, replace the rest. */
+export const winAnsi = (s: string, missing = "?") =>
+  Array.from(s, (ch) => {
+    if (LOOKALIKE[ch] !== undefined) return LOOKALIKE[ch];
+    const c = ch.codePointAt(0)!;
+    return (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) || WINANSI_EXTRA.includes(ch)
+      ? ch
+      : missing;
+  }).join("");
 
 const pdfBlob = (b: Uint8Array) => new Blob([b as BlobPart], { type: "application/pdf" });
 const base = (n: string) => n.replace(/\.[^.]+$/, "");
@@ -184,7 +209,7 @@ async function textToPdf(
     M = 56;
   let page = out.addPage([W, H]);
   let y = H - M;
-  const safe = (s: string) => s.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "?");
+  const safe = (s: string) => winAnsi(s);
   for (const b of blocks) {
     const font = b.mono ? fonts.mono : b.bold ? fonts.bold : fonts.reg;
     const words = safe(b.text).split(/(\s+)/);
@@ -566,18 +591,27 @@ export async function runTool(
       return one(await subset(d, idx), "-extract");
     }
     case "compress-pdf": {
-      const dpi =
-        o.level === "low"
-          ? 150
-          : o.level === "high"
-            ? 72
-            : o.level === "custom"
-              ? Number(o.dpi)
-              : 110;
-      const q = o.level === "high" ? 0.55 : o.level === "low" ? 0.82 : 0.7;
-      const b = await rasterPdf(f, dpi, q, undefined, onP, !!o.gray);
-      if (b.byteLength >= f.size) return [{ name: `${nm}-compressed.pdf`, blob: f }];
-      return one(b, "-compressed");
+      if (o.level === "max") {
+        // Pages become images: smallest result, but text is no longer selectable.
+        const b = await rasterPdf(f, 96, 0.6, undefined, onP, !!o.gray);
+        if (b.byteLength >= f.size) return [{ name: `${nm}-compressed.pdf`, blob: f }];
+        return one(b, "-compressed");
+      }
+      const presets: Record<string, [number, number]> = {
+        low: [200, 0.85],
+        medium: [150, 0.72],
+        high: [100, 0.55],
+      };
+      const [dpi, quality] = presets[String(o.level)] ?? [Number(o.dpi) || 150, 0.72];
+      const { optimizePdf } = await import("@/engine/optimize");
+      const { bytes } = await optimizePdf(await bytesOf(f), {
+        dpi,
+        quality,
+        gray: !!o.gray,
+        onProgress: onP,
+      });
+      if (bytes.byteLength >= f.size) return [{ name: `${nm}-compressed.pdf`, blob: f }];
+      return one(bytes, "-compressed");
     }
     case "repair-pdf": {
       try {
@@ -727,6 +761,52 @@ export async function runTool(
       }
       return one(await d.save(), "-unlocked");
     }
+    case "digital-signature": {
+      const cert = o["cert"];
+      if (!(cert instanceof File)) throw new Error("Choose your certificate file (.p12 or .pfx).");
+      const { readP12, signPdf } = await import("@/engine/sign");
+      onP(20, "Reading certificate");
+      const cred = readP12(await bytesOf(cert), String(o.password ?? ""));
+      onP(50, `Signing as ${cred.name}`);
+      const signed = await signPdf(await bytesOf(f), cred, {
+        visible: !!o["visible"],
+        page: o["page"] === "first" ? "first" : "last",
+        position: String(o.position || "bottom-right") as "bottom-right",
+        reason: String(o["reason"] ?? "").trim(),
+        location: String(o["location"] ?? "").trim(),
+      });
+      onP(100);
+      return one(signed, "-signed");
+    }
+    case "verify-signatures": {
+      const { verifyPdfSignatures } = await import("@/engine/sign");
+      const checks = await verifyPdfSignatures(await bytesOf(f));
+      if (!checks.length) throw new Error("This PDF has no digital signatures.");
+      const last = checks.length;
+      const rows = checks
+        .map((c) => {
+          const ok = c.intact && c.signatureValid;
+          const later = ok && !c.coversWholeFile && c.field !== last;
+          const status = !ok
+            ? `<b class="bad">✗ ${esc(c.problem ?? "Invalid")}</b>`
+            : later
+              ? '<b class="ok">✓ Valid</b> — later changes were added after it (for example another signature)'
+              : !c.coversWholeFile
+                ? '<b class="warn">⚠ Valid, but the file was changed after signing</b>'
+                : '<b class="ok">✓ Valid — the document has not been changed since signing</b>';
+          return `<section><h2>Signature ${c.field}: ${esc(c.signer)}</h2><p>${status}</p><table>
+<tr><th>Signed</th><td>${esc(c.signedAt ?? "—")}</td></tr>
+<tr><th>Reason</th><td>${esc(c.reason ?? "—")}</td></tr>
+<tr><th>Format</th><td>${esc(c.subFilter || "—")}</td></tr>
+<tr><th>Certificate</th><td>${esc(c.certificate.subject)} — issued by ${esc(c.certificate.issuer)}${c.certificate.selfSigned ? " (self-signed)" : ""}<br>valid ${esc(c.certificate.validFrom)} to ${esc(c.certificate.validTo)}</td></tr>
+</table></section>`;
+        })
+        .join("");
+      const html = `<!doctype html><meta charset="utf-8"><title>Signature report</title><style>body{font:14px/1.5 system-ui;max-width:820px;margin:40px auto;padding:0 20px;color:#1a1a1a}section{border:1px solid #e5e5e5;border-radius:12px;padding:16px 20px;margin:16px 0}h2{font-size:16px;margin:0 0 8px}th{text-align:left;color:#666;font-weight:500;padding:4px 16px 4px 0;vertical-align:top}.ok{color:#15803d}.bad{color:#b91c1c}.warn{color:#b45309}.note{color:#666;font-size:12px}</style><h1>Signature report</h1><p><b>${esc(f.name)}</b> · ${checks.length} signature${checks.length > 1 ? "s" : ""}</p>${rows}<p class="note">Checked in your browser: integrity of the signed bytes and the cryptographic signature. Trust in the certificate authority and revocation status were not checked, because that requires contacting outside servers.</p>`;
+      return [
+        { name: `${nm}-signature-report.html`, blob: new Blob([html], { type: "text/html" }) },
+      ];
+    }
     case "redact-pdf": {
       const terms = String(o.terms)
         .split(",")
@@ -818,7 +898,7 @@ export async function runTool(
             for (const pa of bl.paragraphs)
               for (const ln of pa.lines)
                 for (const w of ln.words) {
-                  const s = w.text.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "");
+                  const s = winAnsi(w.text, "");
                   if (!s) continue;
                   const hh = (w.bbox.y1 - w.bbox.y0) * k;
                   const ww = (w.bbox.x1 - w.bbox.x0) * k;
@@ -1018,7 +1098,7 @@ export async function runTool(
       let page = out.addPage([W, H]);
       let y = H - M;
       const safe = (s: string, w: number, fnt: typeof font) => {
-        s = s.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "?");
+        s = winAnsi(s);
         while (s && fnt.widthOfTextAtSize(s, 8.5) > w - 6) s = s.slice(0, -1);
         return s;
       };
