@@ -1,5 +1,5 @@
 // Browser-only implementations of hub tools. Import dynamically.
-import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
+import { PDFDocument, PDFName, StandardFonts, degrees, rgb } from "pdf-lib";
 import { getPdfjs, PDFJS_ASSETS } from "@/engine/render";
 import { parseRanges } from "@/engine/export";
 
@@ -481,6 +481,176 @@ function lcsDiff(a: string[], b: string[]) {
   return out;
 }
 
+// ---------- redaction: engine + independent verification ----------
+type Rect = { x0: number; y0: number; x1: number; y1: number };
+interface TextItem {
+  str?: string;
+  transform?: number[];
+  width?: number;
+}
+
+/** Character-level boxes (user space) of pdf.js text items, for horizontal text. */
+function itemChars(it: TextItem) {
+  if (!it.str || !it.transform) return null;
+  const [a, bb, c, d, e, fy] = it.transform as [number, number, number, number, number, number];
+  if (Math.abs(bb) > 1e-3 || Math.abs(c) > 1e-3 || !a) return null;
+  const h = Math.abs(d) || 10;
+  const cw = (it.width ?? 0) / Math.max(1, it.str.length);
+  return { x: e, y: fy, h, cw };
+}
+
+function textMatches(s: string, terms: string[], patterns: RegExp[]) {
+  const out: [number, number][] = [];
+  const low = s.toLowerCase();
+  for (const t of terms) {
+    const n = t.toLowerCase();
+    let k = low.indexOf(n);
+    while (k >= 0) {
+      out.push([k, k + n.length]);
+      k = low.indexOf(n, k + 1);
+    }
+  }
+  for (const p of patterns)
+    for (const m of s.matchAll(p)) if (m[0]) out.push([m.index!, m.index! + m[0].length]);
+  return out;
+}
+
+/** Areas where pdf.js finds the terms on each page (approximate, per text item). */
+async function pdfjsMatches(bytes: Uint8Array, terms: string[], patterns: RegExp[]) {
+  const pdfjs = await getPdfjs();
+  const doc = await pdfjs.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
+  const pages: { count: number; rects: Rect[]; pageText: string }[] = [];
+  try {
+    for (let i = 0; i < doc.numPages; i++) {
+      const tc = await (await doc.getPage(i + 1)).getTextContent();
+      const items = tc.items as TextItem[];
+      const rects: Rect[] = [];
+      let count = 0;
+      for (const it of items) {
+        const g = itemChars(it);
+        for (const [s0, s1] of textMatches(it.str ?? "", terms, patterns)) {
+          count++;
+          if (g)
+            rects.push({
+              x0: g.x + s0 * g.cw - 1,
+              y0: g.y - g.h * 0.3,
+              x1: g.x + s1 * g.cw + 1,
+              y1: g.y + g.h * 1.0,
+            });
+        }
+      }
+      pages.push({ count, rects, pageText: items.map((it) => it.str ?? "").join(" ") });
+    }
+  } finally {
+    await doc.destroy();
+  }
+  return pages;
+}
+
+export interface RedactRequest {
+  terms?: string[];
+  patterns?: RegExp[];
+  /** Boxes in PDF user space, by page index. */
+  areas?: Map<number, Rect[]>;
+  sanitize?: boolean;
+}
+
+/**
+ * Redact with the content-stream engine, then check the result with pdf.js.
+ * Any page where matched text can still be extracted (or text remains inside a
+ * redaction box) is replaced by an image of itself with those spots painted.
+ */
+export async function redactFile(f: File | Blob, req: RedactRequest, onP: Progress = () => {}) {
+  const input = await bytesOf(f);
+  const terms = req.terms ?? [];
+  const patterns = req.patterns ?? [];
+  const searching = terms.length > 0 || patterns.length > 0;
+  onP(5, "Finding matches");
+  const hints = new Map<number, { count: number; rects: Rect[] }>();
+  if (searching)
+    (await pdfjsMatches(input, terms, patterns)).forEach((p, i) => p.count && hints.set(i, p));
+  const { redactPdf } = await import("@/engine/redact");
+  const { bytes, report } = await redactPdf(input, {
+    terms,
+    patterns,
+    ...(req.areas ? { areas: req.areas } : {}),
+    hints,
+    sanitize: !!req.sanitize,
+    onProgress: (p, l) => onP(10 + p * 0.7, l),
+  });
+  const found = report.matches > 0 || hints.size > 0 || (req.areas?.size ?? 0) > 0;
+
+  // Independent check of the output.
+  onP(85, "Verifying");
+  const leaks = new Map<number, Rect[]>();
+  for (const p of report.failedPages)
+    leaks.set(p, [...(hints.get(p)?.rects ?? []), ...(req.areas?.get(p) ?? [])]);
+  if (searching)
+    (await pdfjsMatches(bytes, terms, patterns)).forEach((p, i) => {
+      if (p.count || textMatches(p.pageText, terms, patterns).length)
+        leaks.set(i, [...(leaks.get(i) ?? []), ...p.rects, ...(hints.get(i)?.rects ?? [])]);
+    });
+  if (req.areas?.size) {
+    const pdfjs = await getPdfjs();
+    const doc = await pdfjs.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
+    try {
+      for (const [pi, rects] of req.areas) {
+        const tc = await (await doc.getPage(pi + 1)).getTextContent();
+        const inside = (tc.items as TextItem[]).some((it) => {
+          const g = itemChars(it);
+          if (!g || !it.str) return false;
+          return [...it.str].some((ch, k) => {
+            if (!ch.trim()) return false;
+            const cx = g.x + (k + 0.5) * g.cw,
+              cy = g.y + g.h * 0.35;
+            return rects.some((r) => cx > r.x0 + 0.5 && cx < r.x1 - 0.5 && cy > r.y0 && cy < r.y1);
+          });
+        });
+        if (inside) leaks.set(pi, [...(leaks.get(pi) ?? []), ...rects]);
+      }
+    } finally {
+      await doc.destroy();
+    }
+  }
+  if (!leaks.size) {
+    onP(100);
+    return { bytes, report, rasterized: [] as number[], found };
+  }
+
+  // Fallback: those pages become images (with the leaked spots painted black).
+  onP(90, "Securing remaining pages");
+  const js = await openJs(new Blob([bytes as BlobPart]));
+  const out = await PDFDocument.load(bytes, { updateMetadata: false });
+  for (const [pi, rects] of leaks) {
+    const r = await renderPage(js, pi, 150);
+    const ctx = r.canvas.getContext("2d")!;
+    const vp = r.page.getViewport({ scale: 150 / 72 });
+    ctx.fillStyle = "#000";
+    for (const b of rects) {
+      const [x0, y0] = vp.convertToViewportPoint(b.x0, b.y0) as [number, number];
+      const [x1, y1] = vp.convertToViewportPoint(b.x1, b.y1) as [number, number];
+      ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    }
+    const img = await out.embedJpg(await bytesOf(await toBlob(r.canvas, "image/jpeg", 0.9)));
+    const page = out.getPage(pi);
+    // The image already shows the page as displayed (crop + rotation), so reset both.
+    const { x, y } = page.getCropBox();
+    page.setRotation(degrees(0));
+    page.setMediaBox(x, y, r.width, r.height);
+    page.setCropBox(x, y, r.width, r.height);
+    page.node.delete(PDFName.of("Annots"));
+    page.node.set(PDFName.of("Resources"), out.context.obj({}));
+    page.node.set(PDFName.of("Contents"), out.context.register(out.context.stream("")));
+    page.drawImage(img, { x, y, width: r.width, height: r.height });
+  }
+  await js.destroy();
+  const { dropUnreachable } = await import("@/engine/optimize");
+  dropUnreachable(out);
+  const final = await out.save({ useObjectStreams: true });
+  onP(100);
+  return { bytes: final, report, rasterized: [...leaks.keys()].sort((p, q) => p - q), found };
+}
+
 /** Run a browser tool. `files` is one file (single mode) or all inputs for multi-input tools. */
 export async function runTool(
   slug: string,
@@ -808,63 +978,24 @@ export async function runTool(
       ];
     }
     case "redact-pdf": {
-      const terms = String(o.terms)
+      const terms = String(o.terms ?? "")
         .split(",")
-        .map((s) => s.trim().toLowerCase())
+        .map((t) => t.trim())
         .filter(Boolean);
-      const pats: RegExp[] = [];
+      const patterns: RegExp[] = [];
       if (o["regex"]) {
         try {
-          pats.push(new RegExp(String(o["regex"]), "gi"));
+          patterns.push(new RegExp(String(o["regex"]), "gi"));
         } catch {
           throw new Error("Invalid regular expression");
         }
       }
-      if (o.emails) pats.push(/[\w.+-]+@[\w-]+\.[\w.]+/g);
-      if (o.numbers) pats.push(/\d[\d -]{6,}\d/g);
-      if (!terms.length && !pats.length) throw new Error("Add at least one word to redact.");
-      const doc = await openJs(f);
-      let hits = 0;
-      const b = await rasterPdf(
-        f,
-        150,
-        0.9,
-        async (ctx, i, s) => {
-          const page = await doc.getPage(i + 1);
-          const vp = page.getViewport({ scale: s });
-          const tc = await page.getTextContent();
-          for (const it of tc.items as Array<{
-            str?: string;
-            transform?: number[];
-            width?: number;
-          }>) {
-            if (!it.str || !it.transform) continue;
-            const low = it.str.toLowerCase();
-            const ranges: [number, number][] = [];
-            for (const t of terms) {
-              let k = low.indexOf(t);
-              while (k >= 0) {
-                ranges.push([k, k + t.length]);
-                k = low.indexOf(t, k + 1);
-              }
-            }
-            for (const p of pats)
-              for (const m of it.str.matchAll(p)) ranges.push([m.index!, m.index! + m[0].length]);
-            if (!ranges.length) continue;
-            const h = Math.abs(it.transform[3] ?? 10);
-            const cw = (it.width ?? 0) / Math.max(1, it.str.length);
-            for (const [a, z] of ranges) {
-              const [x, y] = vp.convertToViewportPoint(it.transform[4]! + a * cw, it.transform[5]!);
-              ctx.fillStyle = "#000";
-              ctx.fillRect(x! - 1, y! - h * s * 1.05, (z - a) * cw * s + 2, h * s * 1.35);
-              hits++;
-            }
-          }
-        },
-        onP,
-      );
-      if (!hits) throw new Error("No matching text found to redact.");
-      return one(b, "-redacted");
+      if (o.emails) patterns.push(/[\w.+-]+@[\w-]+\.[\w.]+/g);
+      if (o.numbers) patterns.push(/\d[\d -]{6,}\d/g);
+      if (!terms.length && !patterns.length) throw new Error("Add at least one word to redact.");
+      const r = await redactFile(f, { terms, patterns, sanitize: !!o["sanitize"] }, onP);
+      if (!r.found) throw new Error("No matching text found to redact.");
+      return one(r.bytes, "-redacted");
     }
     case "ocr-pdf": {
       const T = await import("tesseract.js");

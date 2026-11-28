@@ -892,9 +892,9 @@ const draft: Draft[] = [
     slug: "redact-pdf",
     name: "Redact PDF",
     headline: "Redact text in a PDF",
-    tagline: "Permanently black out words and phrases.",
+    tagline: "Permanently remove words, phrases and areas.",
     description:
-      "Redact PDF online: permanently black out names, numbers and other sensitive text. Redacted pages are rebuilt so the text can't be recovered.",
+      "Redact PDF online: permanently remove names, numbers and other sensitive text. The text under each box is deleted from the file while the rest stays selectable. No upload.",
     category: "security",
     icon: EyeOff,
     runtime: "browser",
@@ -923,11 +923,25 @@ const draft: Draft[] = [
         type: "toggle",
         default: false,
       },
+      {
+        key: "sanitize",
+        label: "Also remove hidden data (metadata, attachments, scripts)",
+        type: "toggle",
+        default: true,
+      },
     ],
     faqs: [
       {
         q: "Is redaction permanent?",
-        a: "Yes. Pages containing redactions are rebuilt as images with the areas blacked out, so the hidden text is gone — not just covered.",
+        a: "Yes. The matching text is deleted from the page content itself — not just covered — and the same words are scrubbed from bookmarks, form values, comments and metadata. Images under a box have those pixels blacked out. The rest of the page stays real, selectable text.",
+      },
+      {
+        q: "How do I know nothing was missed?",
+        a: "After redacting, NoPayDF re-reads the result with a separate PDF engine. If the text can still be found on any page, that page alone is converted to an image with the spot blacked out, so it can't leak.",
+      },
+      {
+        q: "Can I redact areas instead of words?",
+        a: "Yes. After choosing a file, draw boxes over anything — text, photos, signatures — and apply. Everything under the boxes is removed.",
       },
     ],
   },

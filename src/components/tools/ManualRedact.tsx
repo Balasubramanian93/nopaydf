@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PdfPage } from "@/platform/PdfPage";
 import { toast } from "sonner";
 import type { OutFile } from "@/tools/runners";
+
+/** A box in the page's displayed coordinates (pdf.js viewport at scale 1, origin top-left). */
 type Box = { page: number; x: number; y: number; width: number; height: number };
+
 export function ManualRedact({ file, onResult }: { file: File; onResult(f: OutFile): void }) {
   const [bytes, setBytes] = useState<Uint8Array>();
   const [sizes, setSizes] = useState<{ width: number; height: number }[]>([]);
@@ -11,63 +14,80 @@ export function ManualRedact({ file, onResult }: { file: File; onResult(f: OutFi
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [start, setStart] = useState<{ x: number; y: number }>();
   const [busy, setBusy] = useState(false);
+
   useEffect(() => {
-    file
-      .arrayBuffer()
-      .then(async (b) => {
-        setBytes(new Uint8Array(b));
-        const { PDFDocument } = await import("pdf-lib");
-        const pdf = await PDFDocument.load(b);
-        setSizes(pdf.getPages().map((p) => p.getSize()));
-      })
-      .catch((e) => toast.error(e.message));
+    let canceled = false;
+    (async () => {
+      const b = new Uint8Array(await file.arrayBuffer());
+      const { getPdfjs, PDFJS_ASSETS } = await import("@/engine/render");
+      const js = await getPdfjs();
+      const doc = await js.getDocument({ data: b.slice(), ...PDFJS_ASSETS }).promise;
+      const s: { width: number; height: number }[] = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        const vp = (await doc.getPage(i)).getViewport({ scale: 1 });
+        s.push({ width: vp.width, height: vp.height });
+      }
+      await doc.destroy();
+      if (canceled) return;
+      setBytes(b);
+      setSizes(s);
+    })().catch((e) => toast.error((e as Error).message));
+    return () => {
+      canceled = true;
+    };
   }, [file]);
+
   async function apply() {
     if (!bytes) return;
     setBusy(true);
     try {
       const { getPdfjs, PDFJS_ASSETS } = await import("@/engine/render");
-      const { PDFDocument } = await import("pdf-lib");
       const js = await getPdfjs();
-      const source = await js.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
-      const out = await PDFDocument.create();
+      const doc = await js.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
+      // Displayed boxes -> PDF user space (handles crop boxes and rotation).
+      const areas = new Map<number, { x0: number; y0: number; x1: number; y1: number }[]>();
       try {
-        for (let i = 0; i < source.numPages; i++) {
-          const p = await source.getPage(i + 1);
-          const vp = p.getViewport({ scale: 2 });
-          const c = document.createElement("canvas");
-          c.width = vp.width;
-          c.height = vp.height;
-          const ctx = c.getContext("2d");
-          if (!ctx) throw new Error("Canvas unavailable");
-          await p.render({ canvasContext: ctx, viewport: vp }).promise;
-          ctx.fillStyle = "black";
-          boxes
-            .filter((b) => b.page === i)
-            .forEach((b) => ctx.fillRect(b.x * 2, b.y * 2, b.width * 2, b.height * 2));
-          const image = await out.embedPng(c.toDataURL("image/png"));
-          const size = p.getViewport({ scale: 1 });
-          out
-            .addPage([size.width, size.height])
-            .drawImage(image, { x: 0, y: 0, width: size.width, height: size.height });
+        for (const b of boxes) {
+          const vp = (await doc.getPage(b.page + 1)).getViewport({ scale: 1 });
+          const pts = [
+            vp.convertToPdfPoint(b.x, b.y),
+            vp.convertToPdfPoint(b.x + b.width, b.y + b.height),
+          ] as [number, number][];
+          const r = {
+            x0: Math.min(pts[0]![0], pts[1]![0]),
+            y0: Math.min(pts[0]![1], pts[1]![1]),
+            x1: Math.max(pts[0]![0], pts[1]![0]),
+            y1: Math.max(pts[0]![1], pts[1]![1]),
+          };
+          areas.set(b.page, [...(areas.get(b.page) ?? []), r]);
         }
-        const result = await out.save();
-        onResult({
-          name: file.name.replace(/\.pdf$/i, "-redacted.pdf"),
-          blob: new Blob([result as BlobPart], { type: "application/pdf" }),
-        });
       } finally {
-        await source.destroy();
+        await doc.destroy();
       }
+      const { redactFile } = await import("@/tools/runners");
+      const r = await redactFile(file, { areas });
+      if (r.rasterized.length)
+        toast.info(
+          `Page ${r.rasterized.map((p) => p + 1).join(", ")} was converted to an image to make sure nothing under the boxes remains.`,
+        );
+      onResult({
+        name: file.name.replace(/\.pdf$/i, "") + "-redacted.pdf",
+        blob: new Blob([r.bytes as BlobPart], { type: "application/pdf" }),
+      });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
   const size = sizes[page];
   return (
     <div className="mt-6 space-y-4 border-t pt-5">
+      <p className="text-sm text-muted-foreground">
+        Or draw boxes over anything you want removed — text, images or signatures. Text outside the
+        boxes stays selectable.
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
           Previous

@@ -19,11 +19,13 @@ browser. Phases are ordered so each one ships something usable.
       and editing core; keep pdf.js as a fallback during migration
 - [ ] qpdf WASM (Apache-2.0): AES-256 encryption, linearization, object
       streams, structural repair
-- [ ] **True redaction**: remove text objects / split text runs at glyph
-      boundaries, scrub image pixels, strip metadata; redaction report
-- [ ] **Real compression**: image resampling (mozjpeg/libwebp WASM), font
-      subsetting (HarfBuzz WASM), object streams, duplicate removal,
-      before/after report
+- [x] **True redaction**: glyph-level removal in content streams and form
+      XObjects, image pixel scrubbing, annotation/string/metadata scrubbing,
+      independent pdf.js verification with per-page raster fallback
+- [ ] Redaction report (what was removed, per page)
+- [x] **Real compression**: image resampling/re-encoding, stream
+      recompression, duplicate removal, unused-object removal, object streams
+- [ ] Font subsetting (HarfBuzz WASM), better JPEG encoder (mozjpeg WASM)
 - [ ] Large-file handling: streaming page loads, memory limits on iOS Safari
 
 ## Phase 2 — Editing and signatures
@@ -31,8 +33,9 @@ browser. Phases are ordered so each one ships something usable.
 - [ ] Edit existing text in content streams: glyph coverage checks, font
       fallback, paragraph reflow
 - [ ] Replace / move existing images and vector objects
-- [ ] Certificate-based digital signatures (PAdES) with a user-supplied
-      .p12/.pfx via PKI.js; signature validation panel
+- [x] Certificate-based digital signatures (PAdES B-B) with a user-supplied
+      .p12/.pfx; signature validation report
+- [ ] ECDSA certificates; LTV (embedded revocation data)
 - [ ] Optional RFC 3161 timestamps (sends only a hash — needs a documented CSP
       exception per TSA, user opt-in)
 - [ ] XFDF/FDF comment import/export, measurement tools, comment summary

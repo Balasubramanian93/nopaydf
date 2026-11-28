@@ -7,8 +7,9 @@ memory, processed there, and handed back to you as a download.
 - Editor: annotate, highlight, draw, stamps, notes, fill and create forms, sign,
   add text and images, reorder / rotate / insert / delete pages, headers and
   footers, page numbers, Bates numbering, watermarks, merge and split.
-- 38 single-purpose tools: merge, split, compress, OCR (7 languages), redact,
-  protect / unlock (AES), compare, crop, flatten, repair, metadata, scan to PDF,
+- 40 single-purpose tools: merge, split, compress, OCR (7 languages), redact,
+  protect / unlock (AES), digital signatures (PAdES) and signature validation,
+  compare, crop, flatten, repair, metadata, scan to PDF,
   and conversions between PDF and JPG / PNG / TIFF / HTML / Markdown / TXT /
   EPUB / CSV.
 - Batch mode and reusable multi-step workflows.
@@ -84,15 +85,18 @@ Rules for contributors are in [AGENTS.md](AGENTS.md) and the plan is in
 
 Honest list — see the roadmap for how each one gets fixed:
 
-- **Compress** and **Redact** currently rebuild pages as images, so the result
-  loses selectable text. A real optimizer and true content-level redaction
-  arrive with the new engine.
+- **Redaction** removes text from fonts it can map to Unicode. For the rare
+  font it can't read, the independent check catches any match left behind and
+  converts just that page to an image.
+- **Compression** doesn't subset fonts yet, so text-heavy files shrink less
+  than with Acrobat.
 - **Editing existing text** draws new text over a white box; the original text
   remains in the file underneath.
 - **Office formats** (Word / Excel / PowerPoint) and **PDF/A** are not supported
   yet: they previously relied on a server and were removed.
-- **Signatures** are visual (drawn / typed / image), not certificate-based
-  digital signatures.
+- **Digital signatures** support RSA certificates (.p12 / .pfx); signature
+  validation checks integrity, not trust chains or revocation (that needs
+  network access).
 
 ## License
 
