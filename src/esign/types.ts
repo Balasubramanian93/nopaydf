@@ -68,7 +68,7 @@ export type FieldType =
   | "participation_stamp"
   | "transaction_number";
 
-export type Validation = "none" | "email" | "number" | "date" | "phone" | "zip";
+export type Validation = "none" | "email" | "number" | "date" | "date_dmy" | "phone" | "zip";
 
 export interface Field {
   id: string;
@@ -129,7 +129,13 @@ export interface Payload {
   cc: { email: string; sealedLink?: string }[];
   ownerSealedLink?: string;
   fields: Field[];
-  settings: { deadline: string; reminder: ReminderFrequency | "none"; attachPdf: boolean };
+  settings: {
+    deadline: string;
+    reminder: ReminderFrequency | "none";
+    attachPdf: boolean;
+    /** Sender's locale (BCP 47), used for "Date of signing" so 1/12 and 12/1 are never mixed up. */
+    locale?: string;
+  };
 }
 
 /** Encrypted with the owner key: only the sender can read it. */
@@ -300,6 +306,7 @@ export const VALIDATION_LABELS: Record<Validation, string> = {
   email: "Email address",
   number: "Number",
   date: "Date (MM/DD/YYYY)",
+  date_dmy: "Date (DD/MM/YYYY)",
   phone: "Phone number",
   zip: "ZIP / postal code",
 };
@@ -308,6 +315,16 @@ export const VALIDATORS: Record<Validation, (v: string) => boolean> = {
   email: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
   number: (v) => /^-?\d+(\.\d+)?$/.test(v.replace(/,/g, "")),
   date: (v) => /^(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\/\d{4}$/.test(v),
+  date_dmy: (v) => /^(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\/\d{4}$/.test(v),
   phone: (v) => /^\+?[\d\s().-]{7,}$/.test(v),
   zip: (v) => /^[A-Za-z0-9 -]{3,10}$/.test(v),
 };
+
+/** "Date of signing" in the sender's date format (agreements made before this default to US). */
+export function formatSignDate(d: Date, locale?: string) {
+  try {
+    return d.toLocaleDateString(locale || "en-US");
+  } catch {
+    return d.toLocaleDateString("en-US");
+  }
+}

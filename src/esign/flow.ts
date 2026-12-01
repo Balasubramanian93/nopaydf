@@ -63,6 +63,8 @@ export interface NewAgreement {
   deadline: string;
   reminder: ReminderFrequency | "none";
   attachPdf: boolean;
+  /** Date format for "Date of signing"; defaults to the sender's browser locale. */
+  locale?: string;
 }
 
 const noteFor = (msg: string, priv?: string) => [msg, priv].filter(Boolean).join("\n\n");
@@ -157,7 +159,12 @@ export async function sendAgreement(a: NewAgreement) {
       from: a.sender.name,
     }),
     fields: a.fields,
-    settings: { deadline: a.deadline, reminder: a.reminder, attachPdf: a.attachPdf },
+    settings: {
+      deadline: a.deadline,
+      reminder: a.reminder,
+      attachPdf: a.attachPdf,
+      locale: a.locale ?? navigator.language,
+    },
   };
   const owner: OwnerData = { links, ccLinks, manageLink, notes: "" };
   const api = new AgreementApi(id, ownerToken);
@@ -252,6 +259,47 @@ export const loadDocument = async (api: AgreementApi, k: string) =>
   decrypt(k, await api.getBlob("doc"));
 export const loadFinal = async (api: AgreementApi, k: string) =>
   decrypt(k, await api.getBlob("final"));
+
+/**
+ * What earlier steps entered, for the recipient whose turn it is (as in Acrobat
+ * Sign, later participants see earlier signatures and values). The relay only
+ * serves these to the active step; each stays encrypted with the agreement key
+ * until it is decrypted here. Others get `null` (their slot is left empty).
+ */
+export async function loadEarlierSubmissions(
+  api: AgreementApi,
+  k: string,
+  payload: Payload,
+  view: AgreementView,
+): Promise<(Submission | null)[]> {
+  const me = view.you.role === "recipient" ? view.recipients[view.you.index] : undefined;
+  const active = view.status === "out_for_signature" && me?.status === "active";
+  return Promise.all(
+    payload.recipients.map(async (_, i) => {
+      const r = view.recipients[i];
+      if (!active || !r || r.status !== "completed" || r.order >= me.order) return null;
+      try {
+        return await decryptJSON<Submission>(k, await api.getBlob(`sub-${i}`));
+      } catch {
+        return null;
+      }
+    }),
+  );
+}
+
+/** The document with earlier steps' fields drawn on (read-only), or the original. */
+export async function documentForSigner(
+  original: Uint8Array,
+  api: AgreementApi,
+  k: string,
+  payload: Payload,
+  view: AgreementView,
+) {
+  const subs = await loadEarlierSubmissions(api, k, payload, view);
+  if (!subs.some(Boolean)) return { bytes: original, subs };
+  const { stampEarlier } = await import("./assemble");
+  return { bytes: await stampEarlier(original, payload, subs, view), subs };
+}
 
 // ---------- recipient actions ----------
 export async function submit(api: AgreementApi, k: string, index: number, sub: Submission) {

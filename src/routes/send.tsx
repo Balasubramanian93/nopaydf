@@ -1065,6 +1065,13 @@ function Authoring({
                       value: `Choice ${fs.filter((f) => f.group === radioGroup).length + 1}`,
                     }
                   : {}),
+                ...(type === "date"
+                  ? {
+                      validation: /^en-us$/i.test(navigator.language)
+                        ? ("date" as const)
+                        : ("date_dmy" as const),
+                    }
+                  : {}),
                 ...(type === "dropdown" ? { options: ["Option 1", "Option 2"] } : {}),
                 ...(type === "link" ? { url: "https://", displayText: "Link" } : {}),
               },

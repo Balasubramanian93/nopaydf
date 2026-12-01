@@ -42,6 +42,7 @@ import type { AgreementApi } from "@/esign/api";
 import {
   AUTH_LABELS,
   FIELD_LABELS,
+  formatSignDate,
   ROLE_BUTTON,
   ROLE_LABELS,
   ROLE_PAST,
@@ -68,6 +69,8 @@ type Ready = {
   payload: Payload;
   doc: Uint8Array | null;
   k: string;
+  /** Earlier steps' submissions, already drawn onto `doc` (null where there is none). */
+  earlier: (Submission | null)[];
 };
 type State =
   | { phase: "loading" }
@@ -88,21 +91,24 @@ function SignPage() {
         message: "This link is incomplete. Open the full link from your email.",
       });
     try {
-      const { openAgreement, loadDocument } = await import("@/esign/flow");
+      const { openAgreement, loadDocument, documentForSigner } = await import("@/esign/flow");
       const { api, view, payload } = await openAgreement(id, k, t, session.current);
       if (!payload) return setS({ phase: "auth", api, view, k });
       let v = view;
-      if (
+      const active =
         v.you.role === "recipient" &&
         v.status === "out_for_signature" &&
-        v.recipients[v.you.index]?.status === "active" &&
-        !v.recipients[v.you.index]?.viewedAt
-      )
+        v.recipients[v.you.index]?.status === "active";
+      if (active && v.you.role === "recipient" && !v.recipients[v.you.index]?.viewedAt)
         v = await api.post("viewed");
-      const doc = ["out_for_signature", "completed"].includes(v.status)
+      let doc: Uint8Array | null = ["out_for_signature", "completed"].includes(v.status)
         ? await loadDocument(api, k)
         : null;
-      setS({ phase: "ready", api, view: v, payload, doc, k });
+      // Later steps see what earlier participants signed and filled in (read-only).
+      let earlier: (Submission | null)[] = [];
+      if (doc && active)
+        ({ bytes: doc, subs: earlier } = await documentForSigner(doc, api, k, payload, v));
+      setS({ phase: "ready", api, view: v, payload, doc, k, earlier });
     } catch (e) {
       setS({ phase: "error", message: (e as Error).message });
     }
@@ -251,7 +257,7 @@ function AuthGate({
 const isMine = (f: Field, me: number) =>
   f.recipient === me && !SYSTEM_FIELDS.includes(f.type) && f.type !== "participation_stamp";
 
-function Esign({ api, view, payload, doc, k, reload }: Ready & { reload(): void }) {
+function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload(): void }) {
   const role = view.you.role;
   const me = role === "recipient" ? view.you.index : -1;
   const recipient = payload.recipients[me];
@@ -408,7 +414,7 @@ function Esign({ api, view, payload, doc, k, reload }: Ready & { reload(): void 
       const vals: Record<string, string> = { ...values };
       for (const f of payload.fields)
         if (f.recipient === me && f.type === "date_signed")
-          vals[f.id] = new Date().toLocaleDateString("en-US");
+          vals[f.id] = formatSignDate(new Date(), payload.settings.locale);
       const sub: Submission = {
         version: 2,
         name: name.trim() || recipient!.name,
@@ -700,6 +706,18 @@ function Esign({ api, view, payload, doc, k, reload }: Ready & { reload(): void 
                         </div>
                       );
                     const mineHere = f.recipient === me && active;
+                    const by = earlier[f.recipient];
+                    if (!mineHere && by)
+                      // Already drawn onto the page (read-only); this only labels it.
+                      return (
+                        <div
+                          key={f.id}
+                          data-filled-by={f.recipient}
+                          className="absolute"
+                          style={style}
+                          title={`${FIELD_LABELS[f.type]} — ${ROLE_PAST[payload.recipients[f.recipient]?.role ?? "signer"]} by ${by.name}`}
+                        />
+                      );
                     if (!mineHere)
                       return (
                         <div
@@ -927,7 +945,7 @@ function Esign({ api, view, payload, doc, k, reload }: Ready & { reload(): void 
                               : f.type === "email"
                                 ? recipient?.email
                                 : f.type === "date_signed"
-                                  ? new Date().toLocaleDateString("en-US")
+                                  ? formatSignDate(new Date(), payload.settings.locale)
                                   : `${name} · ${recipient?.email}`}
                           </div>
                         );

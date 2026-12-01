@@ -214,6 +214,50 @@ async function scenario(log: string[]) {
     "Bob and Carol (parallel group) invited together",
   );
 
+  // Later participants see earlier steps' fields (read-only, drawn onto the page).
+  const { getPdfjs } = await import("@/engine/render");
+  const js = await getPdfjs();
+  const pdfText = async (bytes: Uint8Array) => {
+    const d = await js.getDocument({ data: bytes.slice() }).promise;
+    const out: string[] = [];
+    for (let i = 1; i <= d.numPages; i++)
+      out.push(
+        ((await (await d.getPage(i)).getTextContent()).items as { str: string }[])
+          .map((t) => t.str)
+          .join(" "),
+      );
+    const att = await d.getAttachments();
+    await d.destroy();
+    return { text: out.join(" | "), attachments: Object.keys(att ?? {}).length };
+  };
+  const subStatus = async (link: string, i: number) =>
+    (
+      await fetch(`/api/envelopes/${sent.id}/blobs/sub-${i}`, {
+        headers: { "x-token": tokenOf(link) },
+      })
+    ).status;
+  check(
+    (await subStatus(sent.links[3]!, 0)) === 403,
+    "a waiting step can't read earlier submissions",
+  );
+  const later = async (i: number) => {
+    const op = await flow.openAgreement(sent.id, k, tokenOf(sent.links[i]!));
+    const original = await flow.loadDocument(op.api, k);
+    const seen = await flow.documentForSigner(original, op.api, k, op.payload!, op.view);
+    return { op, seen, ...(await pdfText(seen.bytes)) };
+  };
+  const bob = await later(1);
+  check(
+    bob.seen.subs[0]?.values["f3"] === "alice@acme.test" && !bob.seen.subs.slice(1).some(Boolean),
+    "Bob (step 2) gets Alice's entries only",
+  );
+  for (const s of ["alice@acme.test", "Yearly", "Acme Ltd", "CEO", "Alice Client ("])
+    check(bob.text.includes(s), `Bob sees Alice's ${s}`);
+  check(
+    !bob.text.includes("Transaction ID") && !bob.text.includes("Read the terms"),
+    "site fields are not drawn twice for Bob",
+  );
+
   // Bob approves, Carol fills.
   for (const [i, s] of [
     [1, sub("Bob Approver")],
@@ -233,7 +277,16 @@ async function scenario(log: string[]) {
       }),
     ],
   ] as const) {
-    const op = await flow.openAgreement(sent.id, k, tokenOf(sent.links[i]!));
+    const op = i === 1 ? bob.op : await flow.openAgreement(sent.id, k, tokenOf(sent.links[i]!));
+    if (i === 2) {
+      // Bob (same parallel group) has finished, but Carol only sees step 1.
+      check(
+        (await subStatus(sent.links[2]!, 1)) === 403,
+        "Carol can't read Bob's entries (same step)",
+      );
+      const carol = await flow.loadEarlierSubmissions(op.api, k, op.payload!, op.view);
+      check(!!carol[0] && !carol[1], "Carol gets Alice's entries, not Bob's");
+    }
     next = await flow.submit(op.api, k, i, s);
     await flow.advance(op.api, k, op.payload!, next);
   }
@@ -260,6 +313,21 @@ async function scenario(log: string[]) {
       oe.payload.recipients[3].role === "signer",
     "Erin takes Dan's place as Signer",
   );
+  const erin = await flow.documentForSigner(
+    await flow.loadDocument(oe.api, k),
+    oe.api,
+    k,
+    oe.payload!,
+    oe.view,
+  );
+  const erinSees = await pdfText(erin.bytes);
+  check(
+    !!erin.subs[0] && !!erin.subs[1] && !!erin.subs[2] && !erin.subs[3] && !erin.subs[4],
+    "Erin (step 3) gets steps 1 and 2",
+  );
+  for (const s of ["alice@acme.test", "42", "12/31/2026", "Attachment: id-proof.txt"])
+    check(erinSees.text.includes(s), `Erin sees ${s}`);
+  check(erinSees.attachments === 0, "earlier attachments are not re-embedded in the view");
   check(
     (await fetch(`/api/envelopes/${sent.id}`, { headers: { "x-token": tokenOf(sent.links[3]!) } }))
       .status === 403,
@@ -311,8 +379,6 @@ async function scenario(log: string[]) {
     back.catalog.lookup(PDFName.of("Perms"), PDFDict).has(PDFName.of("DocMDP")),
     "DocMDP certification present",
   );
-  const { getPdfjs } = await import("@/engine/render");
-  const js = await getPdfjs();
   const d = await js.getDocument({ data: final.slice() }).promise;
   const texts: string[] = [];
   for (let i = 1; i <= d.numPages; i++)

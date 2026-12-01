@@ -542,6 +542,54 @@ describe("agreement relay (Acrobat Sign model)", () => {
     expect(t.mails.at(-1)!.attachments?.[0]?.filename).toBe("NDA.pdf");
   }, 30_000);
 
+  it("shows earlier steps' submissions to the active step only", async () => {
+    const t = setup();
+    const a = await agreement(
+      t,
+      [{ order: 1 }, { order: 2, role: "approver" }, { order: 2 }, { order: 3 }],
+      { viewers: 1 },
+    );
+    const read = async (token: string, i: number) => {
+      const r = await t.call("GET", `envelopes/${a.id}/blobs/sub-${i}`, { token });
+      return r.status === 200 ? [...new Uint8Array(await r.arrayBuffer())] : r.status;
+    };
+    expect(await read(a.tokens[1]!, 0)).toBe(403); // still waiting
+    expect((await complete(t, a.id, a.tokens[0]!, 0)).status).toBe(200);
+    // Step 2 is active: both may read step 1's (still encrypted) entries.
+    expect(await read(a.tokens[1]!, 0)).toEqual([9, 0]);
+    expect(await read(a.tokens[2]!, 0)).toEqual([9, 0]);
+    expect(await read(a.tokens[0]!, 0)).toEqual([9, 0]); // their own
+    expect(await read(a.tokens[3]!, 0)).toBe(403); // step 3 is still waiting
+    expect(await read(a.viewers[0]!, 0)).toBe(403); // CC viewers never
+    expect(await read(a.owner, 0)).toEqual([9, 0]);
+
+    expect((await complete(t, a.id, a.tokens[2]!, 2)).status).toBe(200);
+    expect(await read(a.tokens[1]!, 2)).toBe(403); // same parallel group
+    expect(await read(a.tokens[0]!, 2)).toBe(403); // later step
+    expect(await read(a.tokens[3]!, 2)).toBe(403);
+
+    expect((await complete(t, a.id, a.tokens[1]!, 1)).status).toBe(200);
+    // Step 3 is active now.
+    for (const i of [0, 1, 2]) expect(await read(a.tokens[3]!, i)).toEqual([9, i]);
+    expect(await read(a.tokens[1]!, 0)).toBe(403); // done, no longer active
+    expect(await read(a.tokens[2]!, 1)).toBe(403);
+
+    // Everyone finished: whoever files the final PDF needs all of them.
+    expect((await complete(t, a.id, a.tokens[3]!, 3)).status).toBe(200);
+    for (const i of [0, 1, 2, 3]) expect(await read(a.tokens[0]!, i)).toEqual([9, i]);
+    expect(await read(a.viewers[0]!, 3)).toBe(403);
+    expect(await read(a.tokens[0]!, 9)).toBe(403); // no such recipient
+  });
+
+  it("asks password-protected later signers to verify before showing earlier entries", async () => {
+    const t = setup();
+    const a = await agreement(t, [{ order: 1 }, { order: 2, auth: "password", password: "pw1" }]);
+    expect((await complete(t, a.id, a.tokens[0]!, 0)).status).toBe(200);
+    expect(
+      (await t.call("GET", `envelopes/${a.id}/blobs/sub-0`, { token: a.tokens[1]! })).status,
+    ).toBe(401);
+  });
+
   it("gives CC viewers read access only", async () => {
     const t = setup();
     const a = await agreement(t, [{ order: 1 }], { viewers: 1 });

@@ -292,6 +292,31 @@ export function activeStep(meta: Meta) {
   if (!pending.length) return null;
   return Math.min(...pending.map((r) => r.order));
 }
+/**
+ * Who may download recipient `idx`'s submission (`sub-N`, still encrypted with
+ * the agreement key). Acrobat Sign shows earlier participants' fields to later
+ * ones, so a recipient whose step is active may read submissions of completed
+ * earlier steps — never those of their own parallel group, later steps, or
+ * anyone while they are still waiting. Once everyone has finished, the
+ * participant filing the final PDF needs all of them. CC viewers never do.
+ */
+export function canReadSubmission(meta: Meta, who: Who, idx: number) {
+  const target = meta.recipients[idx];
+  if (!target) return false;
+  if (who.role === "owner") return true;
+  if (who.role !== "recipient") return false;
+  if (who.index === idx) return true;
+  if (target.status !== "completed") return false;
+  if (meta.recipients.every((r) => r.status === "completed")) return true;
+  const me = meta.recipients[who.index];
+  return (
+    meta.status === "out_for_signature" &&
+    me?.status === "active" &&
+    activeStep(meta) === me.order &&
+    target.order < me.order
+  );
+}
+
 function activate(meta: Meta, iso: string) {
   const step = activeStep(meta);
   const newly: number[] = [];
@@ -920,6 +945,8 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           name !== "payload"
         )
           return fail(410, `This agreement was ${m.status}.`);
+        if (name.startsWith("sub-") && !canReadSubmission(m, who, Number(name.slice(4))))
+          return fail(403, "Not allowed.");
         const data = await kv.getBytes(key);
         if (!data) return fail(404, "Not found.");
         return new Response(data as BodyInit, {

@@ -16,7 +16,7 @@ import {
 import { signPdf, type Signer } from "@/engine/sign";
 import type { EventNames } from "./flow";
 import type { AgreementView, Field, Payload, Submission } from "./types";
-import { AUTH_LABELS } from "./types";
+import { AUTH_LABELS, formatSignDate } from "./types";
 
 const WIN_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
 export const safe = (s: string) =>
@@ -107,7 +107,9 @@ export async function stampFields(
   payload: Payload,
   subs: (Submission | null)[],
   view: AgreementView,
+  opts: { attachFiles?: boolean } = {},
 ) {
+  const attachFiles = opts.attachFiles ?? true;
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const ink = rgb(0.08, 0.08, 0.1);
@@ -208,11 +210,13 @@ export async function stampFields(
       case "attachment": {
         const a = sub.attachments[f.id];
         if (!a) break;
-        await doc.attach(dataUrlBytes(a.data), a.name, {
-          mimeType: a.type || "application/octet-stream",
-          description: `Attached by ${sub.name}`,
-        });
-        attached++;
+        if (attachFiles) {
+          await doc.attach(dataUrlBytes(a.data), a.name, {
+            mimeType: a.type || "application/octet-stream",
+            description: `Attached by ${sub.name}`,
+          });
+          attached++;
+        }
         text(page, box, `Attachment: ${a.name}`, f);
         break;
       }
@@ -261,7 +265,7 @@ export async function stampFields(
             : f.type === "email"
               ? rec.email
               : f.type === "date_signed"
-                ? new Date(when ?? Date.now()).toLocaleDateString("en-US")
+                ? formatSignDate(new Date(when ?? Date.now()), payload.settings.locale)
                 : f.type === "company"
                   ? (sub.company ?? sub.values[f.id] ?? "")
                   : f.type === "title"
@@ -564,6 +568,28 @@ export async function buildAuditReport(
   doc.setTitle(`${payload.agreementName} - Audit report`);
   doc.setProducer("NoPayDF Sign");
   await appendAuditReport(doc, payload, view, names, subs);
+  return doc.save();
+}
+
+/**
+ * The document as a later participant sees it: earlier participants'
+ * signatures (with caption) and values drawn onto the pages, so they are
+ * visible but can't be edited. Fields of anyone without a submission — the
+ * viewer's own, their parallel group's, later steps' — and site fields (links,
+ * transaction number, which the signing page draws itself) are left alone.
+ */
+export async function stampEarlier(
+  original: Uint8Array,
+  payload: Payload,
+  subs: (Submission | null)[],
+  view: AgreementView,
+) {
+  const fields = payload.fields.filter(
+    (f) => f.recipient >= 0 && subs[f.recipient] && view.recipients[f.recipient]?.completedAt,
+  );
+  if (!fields.length) return original;
+  const doc = await PDFDocument.load(original, { updateMetadata: false });
+  await stampFields(doc, { ...payload, fields }, subs, view, { attachFiles: false });
   return doc.save();
 }
 
