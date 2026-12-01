@@ -1,6 +1,6 @@
 // KV adapter over Netlify Blobs (strong consistency, conditional writes).
 import { getStore } from "@netlify/blobs";
-import type { KV } from "./esign";
+import type { KV, Mail } from "./esign";
 
 export function netlifyKV(): KV {
   const store = getStore({ name: "esign", consistency: "strong" });
@@ -45,11 +45,17 @@ export function resendMailer() {
   const key = process.env["RESEND_API_KEY"];
   const from = process.env["MAIL_FROM"];
   if (!key || !from) return undefined;
-  return async (m: { to: string; subject: string; html: string }) => {
+  return async (m: Mail) => {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ from, to: [m.to], subject: m.subject, html: m.html }),
+      body: JSON.stringify({
+        from,
+        to: [m.to],
+        subject: m.subject,
+        html: m.html,
+        ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+      }),
     });
     if (!r.ok) throw new Error(`Email failed (${r.status})`);
   };

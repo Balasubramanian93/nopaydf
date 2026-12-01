@@ -1,10 +1,22 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { toast } from "sonner";
-import { Check, Download, Lock, PenLine } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Download,
+  Lock,
+  Maximize2,
+  PenLine,
+  Search,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { Logo } from "@/components/site/Logo";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -13,15 +25,29 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PdfPages, boxStyle, toView } from "@/components/esign/PdfPages";
 import { SignaturePad } from "@/components/esign/SignaturePad";
 import { readFragment } from "@/esign/crypto";
-import type { EnvelopeApi } from "@/esign/api";
+import type { AgreementApi } from "@/esign/api";
 import {
+  AUTH_LABELS,
   FIELD_LABELS,
-  type EnvelopeView,
+  ROLE_BUTTON,
+  ROLE_LABELS,
+  ROLE_PAST,
+  SYSTEM_FIELDS,
+  VALIDATORS,
+  type AgreementView,
   type Field,
   type Payload,
   type Submission,
@@ -35,21 +61,24 @@ export const Route = createFileRoute("/sign/$id")({
   component: SignPage,
 });
 
+type Ready = {
+  phase: "ready";
+  api: AgreementApi;
+  view: AgreementView;
+  payload: Payload;
+  doc: Uint8Array | null;
+  k: string;
+};
 type State =
   | { phase: "loading" }
   | { phase: "error"; message: string }
-  | {
-      phase: "ready";
-      api: EnvelopeApi;
-      view: EnvelopeView;
-      payload: Payload;
-      doc: Uint8Array | null;
-      k: string;
-    };
+  | { phase: "auth"; api: AgreementApi; view: AgreementView; k: string }
+  | Ready;
 
 function SignPage() {
   const { id } = Route.useParams();
   const [s, setS] = useState<State>({ phase: "loading" });
+  const session = useRef("");
 
   const load = async () => {
     const { k, t } = readFragment();
@@ -59,16 +88,20 @@ function SignPage() {
         message: "This link is incomplete. Open the full link from your email.",
       });
     try {
-      const { openEnvelope, loadDocument } = await import("@/esign/flow");
-      const { api, view, payload } = await openEnvelope(id, k, t);
+      const { openAgreement, loadDocument } = await import("@/esign/flow");
+      const { api, view, payload } = await openAgreement(id, k, t, session.current);
+      if (!payload) return setS({ phase: "auth", api, view, k });
       let v = view;
       if (
-        v.you.role === "signer" &&
-        v.status === "sent" &&
-        v.signers[v.you.index]?.status === "pending"
+        v.you.role === "recipient" &&
+        v.status === "out_for_signature" &&
+        v.recipients[v.you.index]?.status === "active" &&
+        !v.recipients[v.you.index]?.viewedAt
       )
         v = await api.post("viewed");
-      const doc = ["sent", "completed"].includes(v.status) ? await loadDocument(api, k) : null;
+      const doc = ["out_for_signature", "completed"].includes(v.status)
+        ? await loadDocument(api, k)
+        : null;
       setS({ phase: "ready", api, view: v, payload, doc, k });
     } catch (e) {
       setS({ phase: "error", message: (e as Error).message });
@@ -76,8 +109,8 @@ function SignPage() {
   };
   useEffect(() => {
     void load();
-    // A different link (same page, new #key/token) must load fresh state.
     const onHash = () => {
+      session.current = "";
       setS({ phase: "loading" });
       void load();
     };
@@ -86,23 +119,33 @@ function SignPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  if (s.phase === "ready") return <Esign {...s} reload={load} />;
   return (
     <div className="min-h-screen bg-muted/40">
-      <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
+      <header className="border-b bg-background">
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4">
           <Logo />
-          <span className="text-sm text-muted-foreground">Sign</span>
           <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
             <Lock className="size-3.5" /> End-to-end encrypted
           </span>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-8">
+      <main className="mx-auto max-w-5xl px-4 py-10">
         {s.phase === "loading" && (
-          <p className="py-24 text-center text-muted-foreground">Opening document…</p>
+          <p className="py-24 text-center text-muted-foreground">Opening agreement…</p>
         )}
-        {s.phase === "error" && <Notice title="Can't open this request" body={s.message} />}
-        {s.phase === "ready" && <Signer {...s} reload={load} />}
+        {s.phase === "error" && <Notice title="Can't open this agreement" body={s.message} />}
+        {s.phase === "auth" && (
+          <AuthGate
+            api={s.api}
+            method={s.view.authRequired!}
+            onVerified={(sess) => {
+              session.current = sess;
+              setS({ phase: "loading" });
+              void load();
+            }}
+          />
+        )}
       </main>
     </div>
   );
@@ -120,157 +163,264 @@ function Notice({
   return (
     <div className="mx-auto max-w-lg rounded-2xl border bg-card p-8 text-center">
       <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">{body}</p>
+      <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{body}</p>
       {children && <div className="mt-6 flex flex-wrap justify-center gap-2">{children}</div>}
     </div>
   );
 }
 
-function Signer({
+function AuthGate({
   api,
-  view,
-  payload,
-  doc,
-  k,
-  reload,
-}: Extract<State, { phase: "ready" }> & { reload(): void }) {
-  const me = view.you.role === "signer" ? view.you.index : -1;
-  const mine = useMemo(() => payload.fields.filter((f) => f.signer === me), [payload, me]);
-  const [name, setName] = useState(payload.signers[me]?.name ?? "");
-  const [sig, setSig] = useState<string>();
-  const [ini, setIni] = useState<string>();
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [applied, setApplied] = useState<Record<string, boolean>>({});
-  const [consent, setConsent] = useState(false);
-  const [pad, setPad] = useState<null | { kind: "signature" | "initials"; field: string }>(null);
-  const [busy, setBusy] = useState("");
-  const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState("");
-  const title = payload.title || payload.docName;
-  const today = new Date().toLocaleDateString();
-
-  const done = (f: Field) =>
-    f.type === "signature" || f.type === "initials"
-      ? !!applied[f.id]
-      : f.type === "checkbox"
-        ? !f.required || values[f.id] === "true"
-        : f.type === "text"
-          ? !f.required || !!values[f.id]?.trim()
-          : true;
-  const remaining = mine.filter((f) => !done(f));
-
-  const downloadFinal = async () => {
-    const { loadFinal, download } = await import("@/esign/flow");
-    download(await loadFinal(api, k), `${payload.docName.replace(/\.pdf$/i, "")}-signed.pdf`);
+  method,
+  onVerified,
+}: {
+  api: AgreementApi;
+  method: NonNullable<AgreementView["authRequired"]>;
+  onVerified(session: string): void;
+}) {
+  const [value, setValue] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const go = async (start = false) => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const { verify } = await import("@/esign/flow");
+      const r = await verify(api, method, start ? "" : value.trim());
+      if ("sent" in r && r.sent) setSent(true);
+      else if (r.ok && api.session) onVerified(api.session);
+      else
+        setMsg(
+          `That wasn't right.${"remaining" in r && r.remaining !== undefined ? ` ${r.remaining} attempt${r.remaining === 1 ? "" : "s"} left.` : ""}`,
+        );
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
-  const downloadDoc = async () => {
-    if (!doc) return;
-    const { download } = await import("@/esign/flow");
-    download(doc, payload.docName);
-  };
-
-  if (view.you.role === "owner")
-    return (
-      <Notice title="This is your sender link" body="Open the tracking page to see who has signed.">
-        <Button asChild>
-          <a href={`/envelope/${view.id}${location.hash}`}>Open tracking page</a>
-        </Button>
-      </Notice>
-    );
-  if (view.status === "completed")
-    return (
-      <Notice
-        title="Everyone has signed"
-        body={`“${title}” is complete. Download the sealed PDF with its certificate of completion.`}
-      >
-        <Button onClick={downloadFinal}>
-          <Download /> Download signed PDF
-        </Button>
-      </Notice>
-    );
-  if (view.status === "voided")
-    return (
-      <Notice
-        title="This request was cancelled"
-        body={`${payload.sender.name} cancelled the signing request for “${title}”.`}
-      />
-    );
-  if (view.status === "expired")
-    return (
-      <Notice
-        title="This request has expired"
-        body={`Ask ${payload.sender.name} to send it again.`}
-      />
-    );
-  if (view.status === "declined")
-    return (
-      <Notice
-        title="This request was declined"
-        body="A signer declined, so the document can't be completed."
-      />
-    );
-
-  const my = view.signers[me]!;
-  if (my.status === "signed") {
-    const all = view.signers.every((x) => x.status === "signed");
-    return (
-      <Notice
-        title="You've signed"
-        body={
-          all
-            ? "Everyone has signed. The completed document is being finalized."
-            : "You'll get the completed document by email once everyone has signed."
-        }
-      >
-        {all && (
-          <Button
-            disabled={!!busy}
-            onClick={async () => {
-              setBusy("Finishing");
-              try {
-                const { finalize } = await import("@/esign/flow");
-                await finalize(api, k, payload, view, setBusy);
-                reload();
-              } catch (e) {
-                toast.error((e as Error).message);
-              } finally {
-                setBusy("");
-              }
-            }}
-          >
-            {busy || "Finish and download"}
+  return (
+    <div className="mx-auto max-w-md rounded-2xl border bg-card p-8">
+      <h1 className="text-xl font-semibold">Verify your identity</h1>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {method === "password"
+          ? "The sender protected this agreement with a password. Enter the password they gave you."
+          : sent
+            ? "We emailed you a 6-digit code. Enter it below."
+            : "The sender requires a one-time password. We'll email a code to your address."}
+      </p>
+      {(method === "password" || sent) && (
+        <form
+          className="mt-5 space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void go();
+          }}
+        >
+          <Label htmlFor="auth">{AUTH_LABELS[method]}</Label>
+          <Input
+            id="auth"
+            type={method === "password" ? "password" : "text"}
+            inputMode={method === "otp_email" ? "numeric" : undefined}
+            autoComplete="one-time-code"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <Button type="submit" className="w-full" disabled={busy || !value.trim()}>
+            Continue
           </Button>
-        )}
-        <Button variant="outline" onClick={downloadDoc}>
-          <Download /> Original document
+        </form>
+      )}
+      {method === "otp_email" && (
+        <Button
+          className="mt-5 w-full"
+          variant={sent ? "ghost" : "default"}
+          disabled={busy}
+          onClick={() => go(true)}
+        >
+          {sent ? "Send a new code" : "Email me a code"}
         </Button>
-      </Notice>
-    );
+      )}
+      {msg && <p className="mt-3 text-sm text-destructive">{msg}</p>}
+    </div>
+  );
+}
+
+// ---------- e-sign page ----------
+const isMine = (f: Field, me: number) =>
+  f.recipient === me && !SYSTEM_FIELDS.includes(f.type) && f.type !== "participation_stamp";
+
+function Esign({ api, view, payload, doc, k, reload }: Ready & { reload(): void }) {
+  const role = view.you.role;
+  const me = role === "recipient" ? view.you.index : -1;
+  const recipient = payload.recipients[me];
+  const myView = view.recipients[me];
+  const title = payload.agreementName;
+  const active =
+    role === "recipient" && view.status === "out_for_signature" && myView?.status === "active";
+  const mine = useMemo(
+    () => payload.fields.filter((f) => active && isMine(f, me)),
+    [payload, me, active],
+  );
+
+  const [name, setName] = useState(recipient?.name ?? "");
+  const [company, setCompany] = useState("");
+  const [jobTitle, setJobTitle] = useState("");
+  const [sig, setSig] = useState<{ src: string; method: "typed" | "drawn" | "image" }>();
+  const [ini, setIni] = useState<string>();
+  const [stamp, setStamp] = useState<string>();
+  const [applied, setApplied] = useState<Record<string, boolean>>({});
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(payload.fields.filter((f) => f.prefill).map((f) => [f.id, f.prefill!])),
+  );
+  const [images, setImages] = useState<Record<string, string>>({});
+  const [files, setFiles] = useState<Record<string, { name: string; type: string; data: string }>>(
+    {},
+  );
+  const [pad, setPad] = useState<null | {
+    kind: "signature" | "initials" | "stamp";
+    field: string;
+  }>(null);
+  const [busy, setBusy] = useState("");
+  const [dialog, setDialog] = useState<null | "decline" | "delegate" | "message" | "clear">(null);
+  const [cur, setCur] = useState(-1);
+  const [zoom, setZoom] = useState<number | undefined>(undefined);
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [page, setPage] = useState(1);
+  const [find, setFind] = useState("");
+  const [hits, setHits] = useState<
+    { page: number; x0: number; y0: number; x1: number; y1: number }[]
+  >([]);
+  const [hit, setHit] = useState(0);
+
+  const groupValue = (f: Field) => (f.group ? values[f.group] : undefined);
+  const done = (f: Field): boolean => {
+    switch (f.type) {
+      case "signature":
+      case "signature_block":
+      case "initials":
+        return !f.required || !!applied[f.id];
+      case "stamp":
+        return !f.required || !!applied[f.id];
+      case "checkbox":
+        return !f.required || values[f.id] === "true";
+      case "radio":
+        return !f.required || !!groupValue(f);
+      case "image":
+        return !f.required || !!images[f.id];
+      case "attachment":
+        return !f.required || !!files[f.id];
+      case "company":
+        return !f.required || !!company.trim();
+      case "title":
+        return !f.required || !!jobTitle.trim();
+      default: {
+        const v = (values[f.id] ?? "").trim();
+        if (!v) return !f.required;
+        return VALIDATORS[
+          f.validation ?? (f.type === "number" ? "number" : f.type === "date" ? "date" : "none")
+        ](v);
+      }
+    }
+  };
+  const required = mine.filter((f) => f.required);
+  const remaining = required.filter((f) => !done(f));
+  const invalid = mine.filter((f) => !done(f) && !f.required);
+  const needsName =
+    active && !mine.some((f) => f.type === "signature" || f.type === "signature_block");
+
+  const focusField = (i: number) => {
+    const f = mine[i];
+    if (!f) return;
+    setCur(i);
+    document.getElementById(`f-${f.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  const nextRequired = () => {
+    const i = mine.findIndex((f) => f.required && !done(f));
+    if (i >= 0) focusField(i);
+  };
+
+  // Page tracking for the page controls.
+  useEffect(() => {
+    const onScroll = () => {
+      let best = 1;
+      for (let i = 0; i < (pdf?.numPages ?? 0); i++) {
+        const el = document.getElementById(`pdf-page-${i}`);
+        if (el && el.getBoundingClientRect().top < window.innerHeight / 2) best = i + 1;
+      }
+      setPage(best);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [pdf]);
+  const goPage = (n: number) =>
+    document
+      .getElementById(`pdf-page-${Math.max(0, Math.min((pdf?.numPages ?? 1) - 1, n - 1))}`)
+      ?.scrollIntoView({ behavior: "smooth" });
+
+  async function runFind(q: string) {
+    setFind(q);
+    if (!pdf || q.trim().length < 2) return setHits([]);
+    const out: typeof hits = [];
+    const needle = q.toLowerCase();
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const tc = await (await pdf.getPage(i)).getTextContent();
+      for (const it of tc.items as { str?: string; transform?: number[]; width?: number }[]) {
+        const str = it.str?.toLowerCase() ?? "";
+        let at = str.indexOf(needle);
+        while (at >= 0 && it.transform) {
+          const cw = (it.width ?? 0) / Math.max(1, str.length);
+          const h = Math.abs(it.transform[3] ?? 10);
+          out.push({
+            page: i - 1,
+            x0: it.transform[4]! + at * cw,
+            y0: it.transform[5]! - h * 0.25,
+            x1: it.transform[4]! + (at + needle.length) * cw,
+            y1: it.transform[5]! + h * 0.9,
+          });
+          at = str.indexOf(needle, at + 1);
+        }
+      }
+    }
+    setHits(out);
+    setHit(0);
+    if (out[0]) goPage(out[0].page + 1);
   }
-  const waitingFor =
-    payload.routing === "sequential" ? view.signers.findIndex((x) => x.status !== "signed") : me;
-  const notMyTurn = waitingFor !== me;
+
+  const readFile = (file: File) =>
+    new Promise<string>((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result));
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(file);
+    });
 
   async function finish() {
+    if (needsName && !name.trim()) return void toast.error("Enter your name first.");
     if (remaining.length) {
-      toast.error("Complete all required fields first.");
-      return;
+      nextRequired();
+      return void toast.error("Complete all required fields first.");
     }
-    if (!consent) {
-      toast.error("Please agree to sign electronically.");
-      return;
-    }
-    setBusy("Signing");
+    if (invalid.length) return void toast.error("Some fields don't have a valid value yet.");
+    setBusy("Submitting");
     try {
       const vals: Record<string, string> = { ...values };
-      for (const f of mine) if (f.type === "date") vals[f.id] = today;
+      for (const f of payload.fields)
+        if (f.recipient === me && f.type === "date_signed")
+          vals[f.id] = new Date().toLocaleDateString("en-US");
       const sub: Submission = {
-        version: 1,
-        name: name.trim() || payload.signers[me]!.name,
-        ...(sig ? { signature: sig } : {}),
+        version: 2,
+        name: name.trim() || recipient!.name,
+        ...(jobTitle.trim() ? { title: jobTitle.trim() } : {}),
+        ...(company.trim() ? { company: company.trim() } : {}),
+        ...(sig ? { signature: sig.src, signatureMethod: sig.method } : {}),
         ...(ini ? { initials: ini } : {}),
+        ...(stamp ? { stamp } : {}),
         values: vals,
-        consentAt: new Date().toISOString(),
+        images,
+        attachments: files,
+        at: new Date().toISOString(),
         userAgent: navigator.userAgent.slice(0, 300),
       };
       const { submit, advance } = await import("@/esign/flow");
@@ -284,162 +434,643 @@ function Signer({
     }
   }
 
+  async function history() {
+    const { eventNames, openPdf } = await import("@/esign/flow");
+    const { buildAuditReport } = await import("@/esign/assemble");
+    openPdf(await buildAuditReport(payload, view, await eventNames(k, payload, view)));
+  }
+  async function downloadCurrent() {
+    const { download, loadFinal } = await import("@/esign/flow");
+    if (view.status === "completed")
+      return download(await loadFinal(api, k), `${title} - signed.pdf`);
+    if (doc) download(doc, `${title}.pdf`);
+  }
+
+  // ---- states without a signing session ----
+  const shell = (body: React.ReactNode) => (
+    <div className="min-h-screen bg-muted/40">
+      <header className="border-b bg-background">
+        <div className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4">
+          <Logo />
+          <span className="truncate text-sm font-medium">{title}</span>
+        </div>
+      </header>
+      <main className="mx-auto max-w-5xl px-4 py-10">{body}</main>
+    </div>
+  );
+  if (role === "owner")
+    return shell(
+      <Notice title="This is your Manage link" body="Open the Manage page to track this agreement.">
+        <Button asChild>
+          <Link to="/envelope/$id" params={{ id: view.id }} hash={location.hash.slice(1)}>
+            Open Manage page
+          </Link>
+        </Button>
+      </Notice>,
+    );
+  if (view.status === "completed")
+    return shell(
+      <Notice
+        title={`“${title}” is signed and filed`}
+        body="Everyone has finished. Download the final agreement with its audit report."
+      >
+        <Button onClick={downloadCurrent}>
+          <Download /> Download PDF
+        </Button>
+      </Notice>,
+    );
+  if (view.status === "canceled") {
+    const decl = view.recipients.find((r) => r.status === "declined");
+    return shell(
+      <Notice
+        title="This agreement has been canceled"
+        body={
+          decl
+            ? `${payload.recipients[decl.index]?.name} declined to ${decl.role === "signer" ? "sign" : "participate"}.`
+            : `${payload.sender.name} canceled this agreement.`
+        }
+      />,
+    );
+  }
+  if (view.status === "expired")
+    return shell(
+      <Notice
+        title="This agreement has expired"
+        body={`Ask ${payload.sender.name} to send it again.`}
+      />,
+    );
+  if (role === "viewer")
+    return shell(
+      <div className="space-y-6">
+        <Notice
+          title={`You're copied on “${title}”`}
+          body={`${payload.sender.name} sent this agreement for signature. You'll receive the final copy when it's complete.`}
+        >
+          <Button variant="outline" onClick={downloadCurrent}>
+            <Download /> Download PDF
+          </Button>
+        </Notice>
+        {doc && <PdfPages bytes={doc} />}
+      </div>,
+    );
+  if (myView?.status === "completed")
+    return shell(
+      <Notice
+        title={`You've ${ROLE_PAST[recipient?.role ?? "signer"]} “${title}”`}
+        body={
+          view.recipients.every((r) => r.status === "completed")
+            ? "Everyone has finished. The final agreement is being filed."
+            : "You'll receive the final agreement by email when everyone has finished."
+        }
+      >
+        {view.recipients.every((r) => r.status === "completed") && (
+          <Button
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy("Filing");
+              try {
+                const { finalize } = await import("@/esign/flow");
+                await finalize(api, k, payload, view, setBusy);
+                reload();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy("");
+              }
+            }}
+          >
+            {busy || "Finish filing"}
+          </Button>
+        )}
+        <Button variant="outline" onClick={history}>
+          View document history
+        </Button>
+      </Notice>,
+    );
+
+  const waitingFor = view.recipients
+    .filter((r) => r.status === "active")
+    .map((r) => payload.recipients[r.index]?.name)
+    .filter(Boolean);
+  const isDelegator = recipient?.role === "delegator";
+
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border bg-card p-5">
-        <p className="text-sm text-muted-foreground">
-          {payload.sender.name} ({payload.sender.email}) sent you a document to sign
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
-        {payload.message && <p className="mt-2 whitespace-pre-wrap text-sm">{payload.message}</p>}
-        {notMyTurn && (
-          <p className="mt-3 rounded-lg bg-muted p-3 text-sm">
-            Waiting for <b>{payload.signers[waitingFor]?.name}</b> to sign first. You'll get an
-            email when it's your turn — you can review the document now.
+    <div className="min-h-screen bg-muted/40 pb-28">
+      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
+          <Logo />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm">
+                Options <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onClick={() => setDialog("message")}>Messages</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {active && recipient?.role !== "certified_recipient" && !isDelegator && (
+                <DropdownMenuItem onClick={() => setDialog("decline")}>
+                  Decline to sign
+                </DropdownMenuItem>
+              )}
+              {active && (
+                <DropdownMenuItem onClick={() => setDialog("delegate")}>
+                  Delegate signing to another
+                </DropdownMenuItem>
+              )}
+              {active && mine.length > 0 && (
+                <DropdownMenuItem onClick={() => setDialog("clear")}>
+                  Clear document data
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={downloadCurrent}>Download PDF</DropdownMenuItem>
+              <DropdownMenuItem onClick={history}>View document history</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <h1 className="mx-auto max-w-[40%] truncate text-sm font-semibold" title={title}>
+            {title}
+          </h1>
+          <div className="relative hidden md:block">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="h-8 w-48 pl-7 text-xs"
+              placeholder="Find text in document"
+              value={find}
+              onChange={(e) => void runFind(e.target.value)}
+              aria-label="Find text in document"
+            />
+            {find.length > 1 && (
+              <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">
+                {hits.length ? `${hit + 1}/${hits.length}` : "0"}
+              </span>
+            )}
+          </div>
+          {active && required.length > 0 && (
+            <div className="flex items-center gap-1 text-sm">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Previous field"
+                onClick={() => focusField(Math.max(0, cur - 1))}
+              >
+                <ChevronLeft />
+              </Button>
+              <button type="button" className="font-medium text-primary" onClick={nextRequired}>
+                {remaining.length ? `Next Required (${remaining.length})` : "All required done"}
+              </button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Next field"
+                onClick={() => focusField(Math.min(mine.length - 1, cur + 1))}
+              >
+                <ChevronRight />
+              </Button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-6">
+        {!active && (
+          <p className="mx-auto mb-4 max-w-3xl rounded-xl border bg-card p-3 text-sm">
+            This agreement is waiting for {waitingFor.join(", ") || "another participant"}. You'll
+            be emailed when it's your turn — you can read it now.
           </p>
         )}
-      </div>
+        {active && (payload.message || recipient?.privateMessage) && (
+          <div className="mx-auto mb-4 max-w-3xl rounded-xl border bg-card p-4 text-sm">
+            <p className="text-xs font-medium text-muted-foreground">
+              Message from {payload.sender.name}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap">
+              {[payload.message, recipient?.privateMessage].filter(Boolean).join("\n\n")}
+            </p>
+          </div>
+        )}
+        {doc && (
+          <PdfPages
+            bytes={doc}
+            width={zoom}
+            onDoc={setPdf}
+            overlay={(pg, vp) => (
+              <>
+                {hits
+                  .filter((h) => h.page === pg)
+                  .map((h, i) => (
+                    <div
+                      key={`h${i}`}
+                      className="pointer-events-none absolute bg-yellow-300/50"
+                      style={boxStyle(vp, toView(vp, h))}
+                    />
+                  ))}
+                {payload.fields
+                  .filter((f) => f.page === pg)
+                  .map((f) => {
+                    const box = toView(vp, f);
+                    const style = boxStyle(vp, box);
+                    const color =
+                      f.recipient >= 0
+                        ? (payload.recipients[f.recipient]?.color ?? "#888")
+                        : "#6b7280";
+                    if (f.type === "link")
+                      return (
+                        <a
+                          key={f.id}
+                          href={f.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="absolute flex items-center px-1 text-xs text-blue-700 underline"
+                          style={style}
+                          title={f.tooltip}
+                        >
+                          {f.displayText || f.url}
+                        </a>
+                      );
+                    if (f.type === "transaction_number")
+                      return (
+                        <div
+                          key={f.id}
+                          className="absolute flex items-center px-1 text-[10px]"
+                          style={style}
+                        >
+                          Transaction ID: {view.id}
+                        </div>
+                      );
+                    const mineHere = f.recipient === me && active;
+                    if (!mineHere)
+                      return (
+                        <div
+                          key={f.id}
+                          className="pointer-events-none absolute rounded-sm border border-dashed opacity-40"
+                          style={{ ...style, borderColor: color }}
+                          title={`${payload.recipients[f.recipient]?.name ?? ""}: ${FIELD_LABELS[f.type]}`}
+                        />
+                      );
+                    const idx = mine.indexOf(f);
+                    const ok = idx < 0 || done(f);
+                    const base = cn(
+                      "absolute flex items-center overflow-hidden rounded-sm border-2 text-xs",
+                      idx === cur && "ring-2 ring-primary ring-offset-1",
+                      f.required && !ok && "bg-amber-50",
+                    );
+                    const common = {
+                      id: `f-${f.id}`,
+                      title:
+                        f.tooltip ||
+                        (f.required ? `${FIELD_LABELS[f.type]} (required)` : FIELD_LABELS[f.type]),
+                      style: { ...style, borderColor: color },
+                      onFocus: () => idx >= 0 && setCur(idx),
+                    };
+                    const tag =
+                      idx === cur || (cur < 0 && idx === 0) ? (
+                        <button
+                          type="button"
+                          className="absolute -left-20 top-1/2 z-10 -translate-y-1/2 rounded-l-md rounded-r-sm bg-amber-400 px-2 py-1 text-[11px] font-semibold text-black shadow"
+                          style={{ left: "-5.5rem" }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            focusField(cur < 0 ? 0 : (cur + 1) % mine.length);
+                          }}
+                        >
+                          {cur < 0 ? "Start ▸" : "Next ▸"}
+                        </button>
+                      ) : null;
+                    switch (f.type) {
+                      case "signature":
+                      case "signature_block":
+                      case "initials":
+                      case "stamp": {
+                        const img =
+                          f.type === "initials" ? ini : f.type === "stamp" ? stamp : sig?.src;
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            <button
+                              type="button"
+                              {...common}
+                              style={{ borderColor: color, inset: 0, position: "absolute" }}
+                              className={cn(base, "justify-center bg-amber-50/70")}
+                              onClick={() => {
+                                if (applied[f.id]) return setApplied({ ...applied, [f.id]: false });
+                                if (img) return setApplied({ ...applied, [f.id]: true });
+                                setPad({
+                                  kind:
+                                    f.type === "initials"
+                                      ? "initials"
+                                      : f.type === "stamp"
+                                        ? "stamp"
+                                        : "signature",
+                                  field: f.id,
+                                });
+                              }}
+                            >
+                              {applied[f.id] && img ? (
+                                <img
+                                  src={img}
+                                  alt={f.type}
+                                  className="h-full w-full object-contain"
+                                />
+                              ) : (
+                                <span
+                                  className="flex items-center gap-1 font-medium"
+                                  style={{ color }}
+                                >
+                                  <PenLine className="size-3.5" />{" "}
+                                  {f.type === "initials"
+                                    ? "Click here to initial"
+                                    : f.type === "stamp"
+                                      ? "Click here to add stamp"
+                                      : "Click here to sign"}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      }
+                      case "checkbox":
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            <input
+                              type="checkbox"
+                              {...common}
+                              style={{
+                                position: "absolute",
+                                inset: 0,
+                                width: "100%",
+                                height: "100%",
+                                accentColor: color,
+                              }}
+                              checked={values[f.id] === "true"}
+                              onChange={(e) =>
+                                setValues({ ...values, [f.id]: e.target.checked ? "true" : "" })
+                              }
+                            />
+                          </div>
+                        );
+                      case "radio":
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            <input
+                              type="radio"
+                              {...common}
+                              name={`g-${f.group}`}
+                              style={{
+                                position: "absolute",
+                                inset: 0,
+                                width: "100%",
+                                height: "100%",
+                                accentColor: color,
+                              }}
+                              checked={groupValue(f) === f.value}
+                              onChange={() => setValues({ ...values, [f.group!]: f.value ?? "" })}
+                            />
+                          </div>
+                        );
+                      case "dropdown":
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            <select
+                              {...common}
+                              style={{ borderColor: color, position: "absolute", inset: 0 }}
+                              className={cn(base, "w-full bg-white")}
+                              value={values[f.id] ?? ""}
+                              disabled={f.locked}
+                              onChange={(e) => setValues({ ...values, [f.id]: e.target.value })}
+                            >
+                              <option value="">Select…</option>
+                              {(f.options ?? []).filter(Boolean).map((o) => (
+                                <option key={o}>{o}</option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      case "image":
+                      case "attachment":
+                        return (
+                          <label
+                            key={f.id}
+                            {...common}
+                            className={cn(
+                              base,
+                              "cursor-pointer justify-center bg-white/90 px-1 text-center",
+                            )}
+                          >
+                            {tag}
+                            {f.type === "image" && images[f.id] ? (
+                              <img
+                                src={images[f.id]}
+                                alt=""
+                                className="h-full w-full object-contain"
+                              />
+                            ) : f.type === "attachment" && files[f.id] ? (
+                              files[f.id]!.name
+                            ) : (
+                              f.displayText ||
+                              (f.type === "image" ? "Click to add image" : "Click to attach file")
+                            )}
+                            <input
+                              type="file"
+                              className="sr-only"
+                              accept={f.type === "image" ? "image/png,image/jpeg" : undefined}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                if (file.size > 2 * 1024 * 1024)
+                                  return void toast.error("Files can be up to 2 MB.");
+                                const data = await readFile(file);
+                                if (f.type === "image") setImages({ ...images, [f.id]: data });
+                                else
+                                  setFiles({
+                                    ...files,
+                                    [f.id]: { name: file.name, type: file.type, data },
+                                  });
+                              }}
+                            />
+                          </label>
+                        );
+                      case "company":
+                      case "title": {
+                        const v = f.type === "company" ? company : jobTitle;
+                        const set = f.type === "company" ? setCompany : setJobTitle;
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            <input
+                              {...common}
+                              style={{ borderColor: color, position: "absolute", inset: 0 }}
+                              className={cn(base, "w-full bg-white/90 px-1 outline-none")}
+                              placeholder={FIELD_LABELS[f.type]}
+                              value={v}
+                              onChange={(e) => set(e.target.value)}
+                            />
+                          </div>
+                        );
+                      }
+                      case "name":
+                      case "email":
+                      case "date_signed":
+                      case "participation_stamp":
+                        return (
+                          <div
+                            key={f.id}
+                            className={cn(base, "bg-white/80 px-1 text-[11px]")}
+                            style={{ ...style, borderColor: color }}
+                          >
+                            {f.type === "name"
+                              ? name
+                              : f.type === "email"
+                                ? recipient?.email
+                                : f.type === "date_signed"
+                                  ? new Date().toLocaleDateString("en-US")
+                                  : `${name} · ${recipient?.email}`}
+                          </div>
+                        );
+                      default: {
+                        const v = values[f.id] ?? "";
+                        const bad = v.trim() && !done(f);
+                        const props = {
+                          ...common,
+                          style: {
+                            borderColor: bad ? "#dc2626" : color,
+                            position: "absolute" as const,
+                            inset: 0,
+                          },
+                          className: cn(base, "w-full bg-white/90 px-1 outline-none"),
+                          value: v,
+                          readOnly: !!f.locked,
+                          maxLength: f.maxLength,
+                          placeholder: f.required ? "Required" : "",
+                          onChange: (
+                            e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+                          ) => setValues({ ...values, [f.id]: e.target.value }),
+                        };
+                        return (
+                          <div key={f.id} className="absolute" style={style}>
+                            {tag}
+                            {f.multiline ? (
+                              <textarea {...props} />
+                            ) : (
+                              <input
+                                {...props}
+                                type={f.type === "number" ? "text" : "text"}
+                                inputMode={f.type === "number" ? "decimal" : undefined}
+                              />
+                            )}
+                          </div>
+                        );
+                      }
+                    }
+                  })}
+              </>
+            )}
+          />
+        )}
+      </main>
 
-      {!notMyTurn && (
-        <div className="sticky top-16 z-10 flex flex-wrap items-center gap-3 rounded-2xl border bg-card/95 p-4 shadow-soft backdrop-blur">
-          <label className="flex items-start gap-2 text-sm">
-            <Checkbox
-              checked={consent}
-              onCheckedChange={(v) => setConsent(!!v)}
-              className="mt-0.5"
-            />
-            <span>I agree to use electronic records and signatures for this document.</span>
-          </label>
-          <span className="ml-auto text-sm text-muted-foreground">
-            {remaining.length
-              ? `${remaining.length} field${remaining.length > 1 ? "s" : ""} left`
-              : "All fields done"}
-          </span>
-          {remaining[0] && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                document
-                  .getElementById(`f-${remaining[0]!.id}`)
-                  ?.scrollIntoView({ behavior: "smooth", block: "center" })
-              }
-            >
-              Next field
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => setDeclining(true)}>
-            Decline
+      {/* Page controls */}
+      {pdf && (
+        <div className="fixed right-4 top-1/3 z-20 flex flex-col items-center gap-1 rounded-xl border bg-card p-1.5 text-xs shadow-soft">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Previous page"
+            onClick={() => goPage(page - 1)}
+          >
+            <ChevronUp />
           </Button>
-          <Button onClick={finish} disabled={!!busy || !!remaining.length || !consent}>
-            {busy ? `${busy}…` : "Finish"}
+          <input
+            className="w-8 rounded border text-center"
+            aria-label="Page number"
+            value={page}
+            onChange={(e) => Number(e.target.value) && goPage(Number(e.target.value))}
+          />
+          <span className="text-muted-foreground">{pdf.numPages}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Next page"
+            onClick={() => goPage(page + 1)}
+          >
+            <ChevronDown />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Fit width"
+            onClick={() => setZoom(undefined)}
+          >
+            <Maximize2 />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Zoom in"
+            onClick={() => setZoom((z) => Math.min(1800, (z ?? 768) * 1.2))}
+          >
+            <ZoomIn />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Zoom out"
+            onClick={() => setZoom((z) => Math.max(320, (z ?? 768) / 1.2))}
+          >
+            <ZoomOut />
           </Button>
         </div>
       )}
 
-      {doc && (
-        <PdfPages
-          bytes={doc}
-          overlay={(page, vp) =>
-            payload.fields
-              .filter((f) => f.page === page)
-              .map((f) => {
-                const box = toView(vp, f);
-                const ours = f.signer === me && !notMyTurn;
-                const color = payload.signers[f.signer]?.color ?? "#888";
-                const style = {
-                  ...boxStyle(vp, box),
-                  borderColor: color,
-                  background: ours ? `${color}18` : "transparent",
-                };
-                if (!ours)
-                  return (
-                    <div
-                      key={f.id}
-                      className="pointer-events-none absolute rounded border border-dashed opacity-40"
-                      style={style}
-                      title={`${payload.signers[f.signer]?.name}: ${FIELD_LABELS[f.type]}`}
-                    />
-                  );
-                const ok = done(f);
-                const cls = cn(
-                  "absolute flex items-center overflow-hidden rounded border-2 text-xs",
-                  !ok && "animate-pulse",
-                );
-                if (f.type === "signature" || f.type === "initials") {
-                  const img = f.type === "signature" ? sig : ini;
-                  return (
-                    <button
-                      key={f.id}
-                      id={`f-${f.id}`}
-                      type="button"
-                      className={cn(cls, "justify-center")}
-                      style={style}
-                      onClick={() => {
-                        if (applied[f.id]) return setApplied({ ...applied, [f.id]: false });
-                        if (img) return setApplied({ ...applied, [f.id]: true });
-                        setPad({ kind: f.type as "signature" | "initials", field: f.id });
-                      }}
-                    >
-                      {applied[f.id] && img ? (
-                        <img src={img} alt={f.type} className="h-full w-full object-contain" />
-                      ) : (
-                        <span className="flex items-center gap-1 font-medium" style={{ color }}>
-                          <PenLine className="size-3.5" />{" "}
-                          {f.type === "signature" ? "Sign" : "Initial"}
-                        </span>
-                      )}
-                    </button>
-                  );
-                }
-                if (f.type === "checkbox")
-                  return (
-                    <button
-                      key={f.id}
-                      id={`f-${f.id}`}
-                      type="button"
-                      aria-label="Checkbox"
-                      className={cn(cls, "justify-center bg-white")}
-                      style={style}
-                      onClick={() =>
-                        setValues({ ...values, [f.id]: values[f.id] === "true" ? "" : "true" })
-                      }
-                    >
-                      {values[f.id] === "true" && <Check className="size-3" />}
-                    </button>
-                  );
-                if (f.type === "text")
-                  return (
-                    <input
-                      key={f.id}
-                      id={`f-${f.id}`}
-                      aria-label={f.label ?? "Text"}
-                      className={cn(cls, "bg-white/90 px-1 outline-none")}
-                      style={style}
-                      value={values[f.id] ?? ""}
-                      placeholder={f.required ? "Required" : "Optional"}
-                      onChange={(e) => setValues({ ...values, [f.id]: e.target.value })}
-                    />
-                  );
-                const auto =
-                  f.type === "date"
-                    ? today
-                    : f.type === "name"
-                      ? name
-                      : (payload.signers[me]?.email ?? "");
-                return (
-                  <div
-                    key={f.id}
-                    id={`f-${f.id}`}
-                    className={cn(cls, "bg-white/90 px-1")}
-                    style={style}
-                  >
-                    {auto}
-                  </div>
-                );
-              })
-          }
-        />
+      {/* Bottom action bar */}
+      {active && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 backdrop-blur">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
+            {(needsName || isDelegator) && !isDelegator && (
+              <Input
+                className="w-56"
+                placeholder="Your full name"
+                aria-label="Your full name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+            <p className="flex-1 text-xs text-muted-foreground">
+              {isDelegator ? (
+                <>As the delegator, choose who should take part in this agreement next.</>
+              ) : (
+                <>
+                  By selecting <b>{ROLE_BUTTON[recipient!.role]}</b>, I agree to be legally bound by
+                  this document and the{" "}
+                  <Link to="/terms" target="_blank" className="underline">
+                    Terms of Use
+                  </Link>{" "}
+                  and{" "}
+                  <Link to="/consumer-disclosure" target="_blank" className="underline">
+                    Consumer Disclosure
+                  </Link>
+                  , and to do business electronically.
+                </>
+              )}
+            </p>
+            {isDelegator ? (
+              <Button onClick={() => setDialog("delegate")}>Delegate</Button>
+            ) : (
+              <Button size="lg" disabled={!!busy} onClick={finish}>
+                {busy ? `${busy}…` : ROLE_BUTTON[recipient!.role]}
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       {pad && (
@@ -448,60 +1079,226 @@ function Signer({
           onOpenChange={(v) => !v && setPad(null)}
           kind={pad.kind}
           defaultName={name}
-          onAdopt={(src, n) => {
+          onAdopt={(src, n, method) => {
             if (n) setName(n);
-            if (pad.kind === "signature") setSig(src);
-            else setIni(src);
+            if (pad.kind === "signature") setSig({ src, method });
+            else if (pad.kind === "initials") setIni(src);
+            else setStamp(src);
             setApplied((a) => ({ ...a, [pad.field]: true }));
           }}
         />
       )}
 
-      <Dialog open={declining} onOpenChange={setDeclining}>
+      <Dialog open={dialog === "message"} onOpenChange={(v) => !v && setDialog(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Decline to sign?</DialogTitle>
+            <DialogTitle>Messages</DialogTitle>
             <DialogDescription>
-              The sender will be told you declined. This can't be undone.
+              From {payload.sender.name} ({payload.sender.email})
             </DialogDescription>
           </DialogHeader>
-          <Textarea
-            placeholder="Reason (optional, shared with the sender)"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            maxLength={500}
-          />
+          <p className="whitespace-pre-wrap text-sm">{payload.message || "No message."}</p>
+          {recipient?.privateMessage && (
+            <>
+              <p className="text-xs font-semibold text-muted-foreground">Private message for you</p>
+              <p className="whitespace-pre-wrap text-sm">{recipient.privateMessage}</p>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <DeclineDialog
+        open={dialog === "decline"}
+        onClose={() => setDialog(null)}
+        onDecline={async (reason) => {
+          const { decline } = await import("@/esign/flow");
+          await decline(api, k, payload, reason);
+          reload();
+        }}
+      />
+
+      <DelegateDialog
+        open={dialog === "delegate"}
+        onClose={() => setDialog(null)}
+        role={
+          isDelegator
+            ? ROLE_LABELS[recipient?.delegateRole ?? "signer"]
+            : ROLE_LABELS[recipient?.role ?? "signer"]
+        }
+        onDelegate={async (d) => {
+          const { delegate } = await import("@/esign/flow");
+          const r = await delegate(api, k, payload, me, d);
+          if (!r.emailed)
+            toast.info(`Email isn't set up — send this link to ${d.name}: ${r.link}`, {
+              duration: 30000,
+            });
+          reload();
+        }}
+      />
+
+      <Dialog open={dialog === "clear"} onOpenChange={(v) => !v && setDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Clear document data?</DialogTitle>
+            <DialogDescription>
+              All the fields assigned to you will be reset. This can't be undone.
+            </DialogDescription>
+          </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeclining(false)}>
+            <Button variant="outline" onClick={() => setDialog(null)}>
               Cancel
             </Button>
             <Button
-              variant="destructive"
-              onClick={async () => {
-                try {
-                  const { decline } = await import("@/esign/flow");
-                  await decline(api, k, payload, reason.trim());
-                  setDeclining(false);
-                  reload();
-                } catch (e) {
-                  toast.error((e as Error).message);
-                }
+              onClick={() => {
+                setValues(
+                  Object.fromEntries(
+                    payload.fields.filter((f) => f.prefill).map((f) => [f.id, f.prefill!]),
+                  ),
+                );
+                setApplied({});
+                setImages({});
+                setFiles({});
+                setCompany("");
+                setJobTitle("");
+                setCur(-1);
+                setDialog(null);
+                window.scrollTo({ top: 0, behavior: "smooth" });
               }}
             >
-              Decline
+              Clear
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <p className="pb-8 text-center text-xs text-muted-foreground">
-        Your name for this document:{" "}
-        <Input
-          className="inline-block h-7 w-56 text-xs"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          aria-label="Your full name"
-        />
-      </p>
     </div>
+  );
+}
+
+function DeclineDialog({
+  open,
+  onClose,
+  onDecline,
+}: {
+  open: boolean;
+  onClose(): void;
+  onDecline(reason: string): Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Decline to sign</DialogTitle>
+          <DialogDescription>
+            Declining cancels the agreement for everyone and notifies the sender. It can't be
+            undone.
+          </DialogDescription>
+        </DialogHeader>
+        <Textarea
+          placeholder="Reason for declining"
+          value={reason}
+          maxLength={1000}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onDecline(reason.trim());
+                onClose();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Decline
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DelegateDialog({
+  open,
+  onClose,
+  role,
+  onDelegate,
+}: {
+  open: boolean;
+  onClose(): void;
+  role: string;
+  onDelegate(d: { name: string; email: string; message: string }): Promise<void>;
+}) {
+  const [d, setD] = useState({ name: "", email: "", message: "" });
+  const [busy, setBusy] = useState(false);
+  const ok = d.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim());
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delegate signing to another</DialogTitle>
+          <DialogDescription>
+            They'll take your place as {role} and get their own link. You won't be able to act on
+            this agreement afterwards.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <Input
+            placeholder="Email"
+            type="email"
+            value={d.email}
+            onChange={(e) => setD({ ...d, email: e.target.value })}
+            aria-label="Delegate email"
+          />
+          <Input
+            placeholder="Name"
+            value={d.name}
+            onChange={(e) => setD({ ...d, name: e.target.value })}
+            aria-label="Delegate name"
+          />
+          <Textarea
+            placeholder="Message (optional)"
+            value={d.message}
+            maxLength={1000}
+            onChange={(e) => setD({ ...d, message: e.target.value })}
+          />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!ok || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onDelegate({
+                  name: d.name.trim(),
+                  email: d.email.trim(),
+                  message: d.message.trim(),
+                });
+                onClose();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Delegate
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -62,19 +62,23 @@ function Privacy() {
               </p>
               <ul className="list-disc space-y-1.5 pl-5">
                 <li>
-                  Before anything is uploaded, your browser encrypts the PDF, the signer names and
-                  emails, the fields and every signature (AES-256-GCM). The key exists only in the
-                  signing links, after the <code>#</code>, which browsers never send to servers. Our
-                  server stores ciphertext it cannot read.
+                  Before anything is uploaded, your browser encrypts the PDF, the agreement details,
+                  the participants' names and emails, the fields and every signature (AES-256-GCM).
+                  The key exists only in the signing links, after the <code>#</code>, which browsers
+                  never send to servers. Our server stores ciphertext it cannot read.
                 </li>
                 <li>
-                  The server keeps an audit trail for the certificate of completion: timestamps, IP
-                  addresses of signers and hashes of the encrypted files.
+                  The server keeps an audit trail for the final audit report: timestamps, IP
+                  addresses of participants, which authentication method was used and fingerprints
+                  (hashes) of the encrypted files. Passwords set by the sender are stored only as a
+                  one-way hash.
                 </li>
                 <li>
-                  To email a link for you, the link and the recipient's address pass through our
-                  server and our email provider (Resend) while the email is sent; we don't store
-                  them. If you'd rather they didn't, copy the links and send them yourself.
+                  To email a link for you, the browser seals it to our server's mail key. The link,
+                  the recipient's address, the agreement name and the sender's name are decrypted
+                  only while the email is sent, and pass through our email provider (Resend); we
+                  don't store them. If you'd rather they didn't, copy the links and send them
+                  yourself.
                 </li>
                 <li>
                   The completed document is sealed with a digital signature. The seal is created
@@ -82,7 +86,37 @@ function Privacy() {
                 </li>
                 <li>
                   Everything is deleted automatically: 30 days after completion, 7 days after a
-                  request is declined, cancelled or expires.
+                  request is declined, cancelled or expires, and 2 days after an unsent draft.
+                </li>
+              </ul>
+              <p className="pt-2 font-medium text-foreground">
+                Optional features (off unless the sender turns them on)
+              </p>
+              <p>
+                These work the way they do in other e-signature services, but each one means our
+                server handles something it otherwise never would. The sender sees this before
+                turning them on.
+              </p>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong>Automatic reminders</strong> (and reminders scheduled from the Manage
+                  page). To email reminders while nobody has a browser open, the server keeps each
+                  waiting recipient's name, email and signing link sealed to its mail key. A signing
+                  link contains the document key, so while a reminder is pending the server could in
+                  principle decrypt that agreement. This data is deleted as soon as the recipient
+                  finishes, the reminder is stopped or the agreement ends.
+                </li>
+                <li>
+                  <strong>One-time password via email.</strong> To send a code at the moment the
+                  recipient opens the agreement, the server keeps that recipient's email address
+                  sealed to its mail key until they finish. The code itself is stored only as a hash
+                  and expires after 10 minutes.
+                </li>
+                <li>
+                  <strong>Attach the signed PDF to the completion email.</strong> The completed
+                  document (with its audit report) passes through our server and Resend unencrypted
+                  while the emails are sent, and ends up in every participant's mailbox. We don't
+                  store it. Without this option the email contains only a link.
                 </li>
               </ul>
             </div>

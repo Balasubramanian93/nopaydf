@@ -327,6 +327,12 @@ export interface SignOptions {
   contact?: string;
   /** First line of the visible box (default: "Digitally signed by <name>"). */
   label?: string;
+  /**
+   * Make this a certification (author) signature with DocMDP permissions:
+   * 1 = no changes allowed, 2 = form filling and signing, 3 = also annotations.
+   * Only valid for the first signature in a document.
+   */
+  certify?: 1 | 2 | 3;
 }
 
 /**
@@ -392,8 +398,26 @@ export async function signPdf(
     ...(o.reason ? { Reason: PDFHexString.fromText(o.reason) } : {}),
     ...(o.location ? { Location: PDFHexString.fromText(o.location) } : {}),
     ...(o.contact ? { ContactInfo: PDFHexString.fromText(o.contact) } : {}),
+    ...(o.certify
+      ? {
+          Reference: [
+            {
+              Type: "SigRef",
+              TransformMethod: "DocMDP",
+              TransformParams: { Type: "TransformParams", P: o.certify, V: "1.2" },
+              DigestMethod: "SHA256",
+            },
+          ],
+        }
+      : {}),
   });
   const sigRef = ctx.register(sig);
+  if (o.certify) {
+    if (latin1.decode(input).includes("/ByteRange"))
+      throw new Error("A certification signature must be the first signature in the document.");
+    doc.catalog.set(PDFName.of("Perms"), ctx.obj({ DocMDP: sigRef }));
+    changed.add(ctx.trailerInfo.Root as PDFRef);
+  }
 
   const pages = doc.getPages();
   const page = o.page === "last" ? pages.at(-1)! : pages[0]!;

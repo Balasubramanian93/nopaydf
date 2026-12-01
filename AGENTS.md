@@ -11,12 +11,21 @@ with keys that live in link fragments. Links that a signer forwards are sealed t
 the server mail key. The relay may store hashes, timestamps and IPs for the audit
 trail — never plaintext content, names or emails.
 
+Three sender opt-ins (Acrobat Sign parity) are the only exceptions, and each is
+off by default and disclosed in the UI and on `/privacy`: automatic / scheduled
+reminders keep recipients' sealed links, email OTP keeps the recipient's sealed
+address, and "attach the signed PDF" passes the final PDF through the relay in
+transit. `scrub()` in `netlify/lib/esign.ts` deletes sealed data as soon as it is
+no longer needed; keep it that way and don't add new exceptions without the same
+treatment.
+
 ## Non-negotiable rules
 
 - **No server code** beyond the e-sign relay. No other API routes, functions,
   databases, accounts, form handlers or webhooks; tools must never call `/api`.
   Relay changes need tests in `netlify/lib/esign.test.ts` and must keep it
-  zero-knowledge (no keys, no plaintext at rest).
+  zero-knowledge by default (no keys, no plaintext at rest outside the opt-ins
+  above).
 - **No third-party requests.** Do not load scripts, fonts, styles, images, WASM
   or data from a CDN or any other origin. Bundle it, or copy it into
   `dist/vendor/` via `viteStaticCopy` in `vite.config.ts`.

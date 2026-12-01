@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
+import { cn } from "@/lib/utils";
 
 /**
  * Renders every page of a PDF once (shared pdf.js document) and lets callers
@@ -10,13 +11,23 @@ export function PdfPages({
   bytes,
   overlay,
   onPageClick,
+  width,
+  onDoc,
 }: {
   bytes: Uint8Array;
   overlay?: (page: number, viewport: PageViewport) => ReactNode;
   onPageClick?: (page: number, x: number, y: number, viewport: PageViewport) => void;
+  /** Page width in CSS pixels (zoom); defaults to fitting the column. */
+  width?: number | undefined;
+  onDoc?: ((doc: PDFDocumentProxy) => void) | undefined;
 }) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState("");
+  // Latest callback without re-loading the document when it changes.
+  const onDocRef = useRef(onDoc);
+  useEffect(() => {
+    onDocRef.current = onDoc;
+  });
   useEffect(() => {
     let cancel = false;
     let d: PDFDocumentProxy | null = null;
@@ -25,7 +36,10 @@ export function PdfPages({
       const js = await getPdfjs();
       d = await js.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
       if (cancel) void d.destroy();
-      else setDoc(d);
+      else {
+        setDoc(d);
+        onDocRef.current?.(d);
+      }
     })().catch((e) => setError((e as Error).message));
     return () => {
       cancel = true;
@@ -38,7 +52,14 @@ export function PdfPages({
   return (
     <div className="space-y-6">
       {Array.from({ length: doc.numPages }, (_, i) => (
-        <Page key={i} doc={doc} index={i} overlay={overlay} onPageClick={onPageClick} />
+        <Page
+          key={i}
+          doc={doc}
+          index={i}
+          overlay={overlay}
+          onPageClick={onPageClick}
+          width={width}
+        />
       ))}
     </div>
   );
@@ -49,11 +70,13 @@ function Page({
   index,
   overlay,
   onPageClick,
+  width,
 }: {
   doc: PDFDocumentProxy;
   index: number;
   overlay?: ((page: number, viewport: PageViewport) => ReactNode) | undefined;
   onPageClick?: ((page: number, x: number, y: number, viewport: PageViewport) => void) | undefined;
+  width?: number | undefined;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [vp, setVp] = useState<PageViewport | null>(null);
@@ -77,8 +100,12 @@ function Page({
   }, [doc, index]);
   return (
     <div
-      className="relative mx-auto w-full max-w-3xl bg-white shadow-page"
-      style={vp ? { aspectRatio: `${vp.width} / ${vp.height}` } : { aspectRatio: "612 / 792" }}
+      id={`pdf-page-${index}`}
+      className={cn("relative mx-auto bg-white shadow-page", !width && "w-full max-w-3xl")}
+      style={{
+        ...(vp ? { aspectRatio: `${vp.width} / ${vp.height}` } : { aspectRatio: "612 / 792" }),
+        ...(width ? { width, maxWidth: "none" } : {}),
+      }}
       onClick={(e) => {
         if (!onPageClick || !vp) return;
         const r = e.currentTarget.getBoundingClientRect();

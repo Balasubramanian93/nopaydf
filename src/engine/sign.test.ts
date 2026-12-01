@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, beforeAll } from "vitest";
 import forge from "node-forge";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readP12, signPdf, verifyPdfSignatures, type Credential } from "./sign";
@@ -114,6 +114,34 @@ describe("PAdES signing", () => {
         .map((x) => x.getName()),
     ).toEqual(["Signature1", "Signature2"]);
     if (out) writeFileSync(join(out, "signed-twice.pdf"), twice);
+  }, 60_000);
+
+  it("creates certification (DocMDP) signatures", async () => {
+    const signed = await signPdf(await samplePdf(true), cred, {
+      visible: false,
+      page: "first",
+      position: "top-left",
+      certify: 2,
+    });
+    const [check] = await verifyPdfSignatures(signed);
+    expect(check).toMatchObject({ intact: true, signatureValid: true, coversWholeFile: true });
+    const back = await PDFDocument.load(signed);
+    const perms = back.catalog.lookup(PDFName.of("Perms"), PDFDict);
+    const sig = back.context.lookup(perms.get(PDFName.of("DocMDP")), PDFDict);
+    const ref = sig.lookup(PDFName.of("Reference"), PDFArray).lookup(0, PDFDict);
+    expect(ref.get(PDFName.of("TransformMethod"))?.toString()).toBe("/DocMDP");
+    expect(
+      ref.lookup(PDFName.of("TransformParams"), PDFDict).get(PDFName.of("P"))?.toString(),
+    ).toBe("2");
+    // Certification must come first.
+    await expect(
+      signPdf(signed, cred, { visible: false, page: "first", position: "top-left", certify: 2 }),
+    ).rejects.toThrow(/first signature/);
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    expect((await pdfjs.getDocument({ data: signed.slice(), verbosity: 0 }).promise).numPages).toBe(
+      2,
+    );
+    if (out) writeFileSync(join(out, "certified.pdf"), signed);
   }, 60_000);
 
   it("detects tampering", async () => {

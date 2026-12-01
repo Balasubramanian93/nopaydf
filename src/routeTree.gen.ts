@@ -11,11 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CompareRouteImport } from './routes/compare'
+import { Route as ConsumerDisclosureRouteImport } from './routes/consumer-disclosure'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EditorRouteImport } from './routes/editor'
 import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SendRouteImport } from './routes/send'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as EnvelopeIdRouteImport } from './routes/envelope.$id'
 import { Route as SignIdRouteImport } from './routes/sign.$id'
@@ -30,6 +32,11 @@ const IndexRoute = IndexRouteImport.update({
 const CompareRoute = CompareRouteImport.update({
   id: '/compare',
   path: '/compare',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsumerDisclosureRoute = ConsumerDisclosureRouteImport.update({
+  id: '/consumer-disclosure',
+  path: '/consumer-disclosure',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocsRoute = DocsRouteImport.update({
@@ -55,6 +62,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const SendRoute = SendRouteImport.update({
   id: '/send',
   path: '/send',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkflowsRoute = WorkflowsRouteImport.update({
@@ -86,11 +98,13 @@ const ToolsSlugRoute = ToolsSlugRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
+  '/consumer-disclosure': typeof ConsumerDisclosureRoute
   '/docs': typeof DocsRoute
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
   '/send': typeof SendRoute
+  '/terms': typeof TermsRoute
   '/workflows': typeof WorkflowsRoute
   '/envelope/$id': typeof EnvelopeIdRoute
   '/sign/$id': typeof SignIdRoute
@@ -100,11 +114,13 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
+  '/consumer-disclosure': typeof ConsumerDisclosureRoute
   '/docs': typeof DocsRoute
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
   '/send': typeof SendRoute
+  '/terms': typeof TermsRoute
   '/workflows': typeof WorkflowsRoute
   '/envelope/$id': typeof EnvelopeIdRoute
   '/sign/$id': typeof SignIdRoute
@@ -115,11 +131,13 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
+  '/consumer-disclosure': typeof ConsumerDisclosureRoute
   '/docs': typeof DocsRoute
   '/editor': typeof EditorRoute
   '/features': typeof FeaturesRoute
   '/privacy': typeof PrivacyRoute
   '/send': typeof SendRoute
+  '/terms': typeof TermsRoute
   '/workflows': typeof WorkflowsRoute
   '/envelope/$id': typeof EnvelopeIdRoute
   '/sign/$id': typeof SignIdRoute
@@ -131,11 +149,13 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/compare'
+    | '/consumer-disclosure'
     | '/docs'
     | '/editor'
     | '/features'
     | '/privacy'
     | '/send'
+    | '/terms'
     | '/workflows'
     | '/envelope/$id'
     | '/sign/$id'
@@ -145,11 +165,13 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/compare'
+    | '/consumer-disclosure'
     | '/docs'
     | '/editor'
     | '/features'
     | '/privacy'
     | '/send'
+    | '/terms'
     | '/workflows'
     | '/envelope/$id'
     | '/sign/$id'
@@ -159,11 +181,13 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/compare'
+    | '/consumer-disclosure'
     | '/docs'
     | '/editor'
     | '/features'
     | '/privacy'
     | '/send'
+    | '/terms'
     | '/workflows'
     | '/envelope/$id'
     | '/sign/$id'
@@ -174,11 +198,13 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CompareRoute: typeof CompareRoute
+  ConsumerDisclosureRoute: typeof ConsumerDisclosureRoute
   DocsRoute: typeof DocsRoute
   EditorRoute: typeof EditorRoute
   FeaturesRoute: typeof FeaturesRoute
   PrivacyRoute: typeof PrivacyRoute
   SendRoute: typeof SendRoute
+  TermsRoute: typeof TermsRoute
   WorkflowsRoute: typeof WorkflowsRoute
   EnvelopeIdRoute: typeof EnvelopeIdRoute
   SignIdRoute: typeof SignIdRoute
@@ -200,6 +226,13 @@ declare module '@tanstack/react-router' {
       path: '/compare'
       fullPath: '/compare'
       preLoaderRoute: typeof CompareRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/consumer-disclosure': {
+      id: '/consumer-disclosure'
+      path: '/consumer-disclosure'
+      fullPath: '/consumer-disclosure'
+      preLoaderRoute: typeof ConsumerDisclosureRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs': {
@@ -235,6 +268,13 @@ declare module '@tanstack/react-router' {
       path: '/send'
       fullPath: '/send'
       preLoaderRoute: typeof SendRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workflows': {
@@ -278,11 +318,13 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CompareRoute: CompareRoute,
+  ConsumerDisclosureRoute: ConsumerDisclosureRoute,
   DocsRoute: DocsRoute,
   EditorRoute: EditorRoute,
   FeaturesRoute: FeaturesRoute,
   PrivacyRoute: PrivacyRoute,
   SendRoute: SendRoute,
+  TermsRoute: TermsRoute,
   WorkflowsRoute: WorkflowsRoute,
   EnvelopeIdRoute: EnvelopeIdRoute,
   SignIdRoute: SignIdRoute,

@@ -3,7 +3,7 @@
 // Emails are captured (GET /api/__dev/mails) instead of being sent.
 import type { Plugin } from "vite";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { handle, mailKeyFrom, memoryKV, sealFrom, type Mail } from "./esign";
+import { handle, mailKeyFrom, memoryKV, runReminders, sealFrom, type Mail } from "./esign";
 
 export function esignDevApi(): Plugin {
   const kv = memoryKV();
@@ -13,6 +13,23 @@ export function esignDevApi(): Plugin {
   const middleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = req.url ?? "";
     if (!url.startsWith("/api/") && url !== "/api") return next();
+    if (url.startsWith("/api/__dev/run-reminders")) {
+      const at = new URL(url, "http://x").searchParams.get("at");
+      const sent = await runReminders(
+        kv,
+        {
+          kv,
+          seal,
+          mailKey,
+          origin: `http://${req.headers.host ?? "localhost"}`,
+          sendMail: async (m) => void mails.push(m),
+        },
+        at ? new Date(at) : new Date(),
+      );
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ sent }));
+      return;
+    }
     if (url.startsWith("/api/__dev/mails")) {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(mails));
@@ -29,6 +46,7 @@ export function esignDevApi(): Plugin {
       ...(body && req.method !== "GET" && req.method !== "HEAD" ? { body } : {}),
     });
     const response = await handle(request, {
+      origin: `http://${req.headers.host ?? "localhost"}`,
       kv,
       seal,
       mailKey,

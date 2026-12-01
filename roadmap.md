@@ -67,25 +67,33 @@ browser. Phases are ordered so each one ships something usable.
 - [ ] Toolbar configuration, themes, RTL, i18n, events and programmatic API
 - [ ] Documentation site and playground
 
-## E-signatures (DocuSign / BoldSign / Adobe Sign parity)
+## E-signatures (Adobe Acrobat Sign parity)
 
-- [x] Send for signature: multiple signers, sequential or parallel routing
-- [x] Fields: signature, initials, date signed, name, email, text, checkbox
-- [x] Typed / drawn / uploaded signatures, consent step, decline with reason
-- [x] Email invites (Resend), sequential "your turn" emails, reminders, cancel,
-      expiry, completion emails; copy-link fallback
-- [x] Sender tracking page with status and activity, no account needed
-- [x] Certificate of completion with audit trail; PAdES-sealed final PDF
-- [x] End-to-end encryption; relay stores ciphertext only; auto-deletion
-- [ ] Show earlier signers' signatures to later signers while signing
-- [ ] Templates and reusable roles; bulk send
-- [ ] Signer authentication: access code, SMS one-time code
-- [ ] Signer attachments, dropdown and radio fields, conditional fields
-- [ ] In-person signing, delegation / reassignment
+- [x] Roles: Signer, Approver, Acceptor, Form Filler, Certified Recipient,
+      Delegator; order numbers with parallel groups (hybrid routing)
+- [x] 20 field types incl. stamp, radio, dropdown, image, attachment, link,
+      participation stamp, transaction number; validation; prefill / lock
+- [x] Authentication: email, password, one-time password via email (opt-in)
+- [x] Typed / drawn / uploaded signatures; Next Required navigation; Options
+      menu (decline, delegate, clear data, download, history)
+- [x] Email invites, CC, automatic reminders (opt-in) and Manage-page
+      reminders with stop links; completion emails with optional PDF
+- [x] Manage page: status, participants, replace recipient / add alternate,
+      reset password, edit expiration, cancel, notes, downloads
+- [x] Final audit report; certified (DocMDP) PAdES-sealed final PDF
+- [x] End-to-end encryption by default; opt-ins disclosed; auto-deletion
+- [ ] Password-protect the final PDF
+- [ ] Languages other than English
+- [ ] Save as draft / resume authoring
+- [ ] "Email viewed" audit events
 - [ ] Branding (logo, colours) on emails and signing pages
 - [ ] AATL-trusted seal certificate option (green check in Acrobat)
+- Needs a paid provider: SMS / phone authentication, KBA, government ID,
+  digital-identity (cloud) signatures, SMS delivery
+- Needs accounts (conflicts with "no accounts"): templates, bulk send, web forms
 
 ## Not planned (by design)
 
 - Server-side processing of document content, accounts, cloud storage, telemetry.
-- Anything that would let the e-sign relay read documents, names or emails.
+- Anything that would let the e-sign relay read documents, names or emails by
+  default (the only exceptions are the opt-ins listed above).

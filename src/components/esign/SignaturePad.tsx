@@ -51,11 +51,11 @@ export function SignaturePad({
 }: {
   open: boolean;
   onOpenChange(v: boolean): void;
-  kind: "signature" | "initials";
+  kind: "signature" | "initials" | "stamp";
   defaultName: string;
-  onAdopt(dataUrl: string, name: string): void;
+  onAdopt(dataUrl: string, name: string, method: "typed" | "drawn" | "image"): void;
 }) {
-  const [tab, setTab] = useState("type");
+  const [tab, setTab] = useState(kind === "stamp" ? "upload" : "type");
   const [name, setName] = useState(defaultName);
   const [font, setFont] = useState<"Caveat" | "Homemade Apple">("Caveat");
   const [upload, setUpload] = useState<string | null>(null);
@@ -92,7 +92,7 @@ export function SignaturePad({
     else if (tab === "draw") src = draw.current ? trimmed(draw.current) : null;
     else src = upload;
     if (!src) return;
-    onAdopt(src, name.trim());
+    onAdopt(src, name.trim(), tab === "type" ? "typed" : tab === "draw" ? "drawn" : "image");
     onOpenChange(false);
   }
 
@@ -108,7 +108,13 @@ export function SignaturePad({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>Adopt your {kind}</DialogTitle>
+          <DialogTitle>
+            {kind === "stamp"
+              ? "Upload your stamp"
+              : kind === "initials"
+                ? "Your initials"
+                : "Your signature"}
+          </DialogTitle>
           <DialogDescription>
             Used for every {kind} field you're asked to fill in this document.
           </DialogDescription>
@@ -123,7 +129,7 @@ export function SignaturePad({
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="type">Type</TabsTrigger>
             <TabsTrigger value="draw">Draw</TabsTrigger>
-            <TabsTrigger value="upload">Upload</TabsTrigger>
+            <TabsTrigger value="upload">Image</TabsTrigger>
           </TabsList>
           <TabsContent value="type" className="space-y-3">
             {(["Caveat", "Homemade Apple"] as const).map((f) => (
@@ -223,7 +229,7 @@ export function SignaturePad({
               (tab === "upload" && !upload)
             }
           >
-            Adopt and sign
+            Apply
           </Button>
         </DialogFooter>
       </DialogContent>

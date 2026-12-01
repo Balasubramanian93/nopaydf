@@ -4,9 +4,10 @@
 Your files are never uploaded and never stored: they are read into the tab's
 memory, processed there, and handed back to you as a download.
 
-**Plus free DocuSign-style e-signatures** — send a PDF to several people, they
-sign from private links, and everyone gets the sealed PDF with a certificate of
-completion. End-to-end encrypted: the server relays ciphertext it can't read.
+**Plus free e-signatures that work like Adobe Acrobat Sign** — send a PDF to
+several people, they sign from private links, and everyone gets the sealed PDF
+with its final audit report. End-to-end encrypted by default: the server relays
+ciphertext it can't read.
 
 - Editor: annotate, highlight, draw, stamps, notes, fill and create forms, sign,
   add text and images, reorder / rotate / insert / delete pages, headers and
@@ -16,11 +17,15 @@ completion. End-to-end encrypted: the server relays ciphertext it can't read.
   compare, crop, flatten, repair, metadata, scan to PDF,
   and conversions between PDF and JPG / PNG / TIFF / HTML / Markdown / TXT /
   EPUB / CSV.
-- **Request signatures** (like DocuSign / BoldSign / Adobe Sign): signers in
-  order or in parallel; signature, initials, date, name, email, text and
-  checkbox fields; typed / drawn / uploaded signatures; email invites,
-  reminders, decline, cancel, expiry; certificate of completion with audit trail;
-  PAdES-sealed final PDF. No accounts.
+- **Request signatures** (modelled on Adobe Acrobat Sign): roles Signer,
+  Approver, Acceptor, Form Filler, Certified Recipient and Delegator; order
+  numbers with parallel groups; 20 field types (signature, initials, stamp,
+  name, email, company, title, dates, text / number with validation, checkbox,
+  radio, dropdown, image, attachment, link, participation stamp, transaction
+  number); email, password or email one-time-password authentication; decline,
+  delegate, replace recipient, cancel, expiry; automatic and manual reminders;
+  CC; final audit report and a certified (DocMDP) PAdES-sealed PDF. No
+  accounts.
 - Batch mode and reusable multi-step workflows.
 - Works offline after the first visit (installable PWA).
 - No accounts, no cookies, no analytics, no third-party requests.
@@ -67,14 +72,36 @@ Requires Node.js 22+.
   after `#` is never sent to the server.
 - The relay (`netlify/lib/esign.ts`, Netlify Functions + Netlify Blobs) stores
   ciphertext, hashed access tokens and the audit trail (server timestamps, IPs,
-  hashes). It enforces routing order, roles, expiry and rate limits, and deletes
-  envelopes 30 days after completion.
-- Sequential routing: when a signer finishes, their browser asks the relay to
-  email the next signer using a link that was sealed to the server's mail key
-  (RSA-OAEP + AES-GCM), so signers can't read each other's links.
-- The last signer's browser stamps all fields, appends the certificate of
-  completion and seals the PDF (PAdES, ETSI.CAdES.detached). The relay signs
-  only the SHA-256 digest; it never sees the document.
+  authentication method, hashes). It enforces routing order, roles,
+  authentication, expiry and rate limits, and deletes agreements 30 days after
+  completion (7 days after decline / cancel / expiry).
+- Routing: when a participant finishes, their browser asks the relay to email
+  the next step using links that were sealed to the server's mail key
+  (RSA-OAEP + AES-GCM), so participants can't read each other's links. The
+  relay unseals them only while sending.
+- The last participant's browser stamps all fields, appends the final audit
+  report and certifies the PDF (PAdES, ETSI.CAdES.detached, DocMDP P=2). The
+  relay signs only the SHA-256 digest; it never sees the document.
+- **Opt-in features that relax end-to-end encryption** (off by default,
+  disclosed to the sender and on the Privacy page), because Acrobat Sign has
+  them and they can't work otherwise:
+  - _Automatic reminders_ (and reminders scheduled from the Manage page): the
+    relay keeps pending recipients' sealed links — which contain the document
+    key — so it can email them on a schedule.
+  - _One-time password via email_: the relay keeps the recipient's sealed
+    address to send a code when they open the agreement.
+  - _Attach the signed PDF to the completion email_: the final PDF passes
+    through the relay and Resend in transit.
+
+  Sealed data is deleted as soon as it's no longer needed (the recipient
+  finishes, the reminder stops or the agreement ends).
+
+- Not matched (yet): SMS / phone, knowledge-based and government-ID
+  authentication and digital-identity signing (need paid providers);
+  templates, bulk send and web forms (need accounts); password-protecting the
+  final PDF, languages other than English, saving drafts. The default seal is
+  self-signed, so Acrobat shows it as "validity unknown" until you configure an
+  AATL certificate.
 
 ## Deploy (free)
 
@@ -93,10 +120,10 @@ Signing works without any configuration: senders copy the links and share them.
 To send emails automatically, and to use your own seal certificate, set these in
 Netlify → Site configuration → Environment variables:
 
-| Variable | Value |
-|---|---|
-| `RESEND_API_KEY` | API key from [resend.com](https://resend.com) (free tier: 3,000 emails/month) |
-| `MAIL_FROM` | Sender address on a domain you verified in Resend, e.g. `NoPayDF Sign <sign@yourdomain.com>` |
+| Variable                        | Value                                                                                                                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RESEND_API_KEY`                | API key from [resend.com](https://resend.com) (free tier: 3,000 emails/month)                                                                                                                                                  |
+| `MAIL_FROM`                     | Sender address on a domain you verified in Resend, e.g. `NoPayDF Sign <sign@yourdomain.com>`                                                                                                                                   |
 | `SEAL_KEY_PEM`, `SEAL_CERT_PEM` | Optional. RSA key + certificate (PEM) for the completion seal. Without them a self-signed "NoPayDF Sign Seal" is generated on first use; use a certificate from an Adobe-trusted (AATL) provider for a green check in Acrobat. |
 
 Netlify Blobs needs no setup. Envelope storage counts toward Netlify's free
