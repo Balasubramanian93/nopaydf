@@ -79,9 +79,22 @@ Requires Node.js 22+.
   the next step using links that were sealed to the server's mail key
   (RSA-OAEP + AES-GCM), so participants can't read each other's links. The
   relay unseals them only while sending.
+- Signature, initials and stamp fields are applied individually. New submissions
+  include only the selected fields on later signers' copies and in the final
+  PDF; older submissions retain their original rendering behavior.
+- Senders may opt in to a signature frame (off by default). It includes the
+  signer's supplied name and email, the server-recorded completion time, and
+  a random reference ID also printed in the audit report. The frame and ID do
+  not verify the signer's identity. Signature fields must be at least
+  220 × 90 PDF points; frame text currently supports Western European
+  characters and must fit inside the field. The signer is warned before
+  submitting if the details cannot be rendered.
 - The last participant's browser stamps all fields, appends the final audit
   report and certifies the PDF (PAdES, ETSI.CAdES.detached, DocMDP P=2). The
-  relay signs only the SHA-256 digest; it never sees the document.
+  relay signs only the SHA-256 digest; it never sees the document. If an earlier
+  submission cannot be loaded or decrypted, signing or final filing stops with
+  an error rather than silently omitting it. Once the problem is resolved, a
+  participant can use "Finish filing" or the sender can retry from Manage.
 - **Opt-in features that relax end-to-end encryption** (off by default,
   disclosed to the sender and on the Privacy page), because Acrobat Sign has
   them and they can't work otherwise:

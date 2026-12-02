@@ -133,6 +133,8 @@ export interface Payload {
     deadline: string;
     reminder: ReminderFrequency | "none";
     attachPdf: boolean;
+    /** Optional visual signature frame; absent on older agreements. */
+    signatureFrame?: boolean;
     /** Sender's locale (BCP 47), used for "Date of signing" so 1/12 and 12/1 are never mixed up. */
     locale?: string;
   };
@@ -158,11 +160,23 @@ export interface Submission {
   signatureMethod?: "typed" | "drawn" | "image";
   initials?: string;
   stamp?: string;
+  /** Signature, initials and stamp field IDs explicitly applied by this participant. */
+  appliedFields?: string[];
+  /** Signer-provided email and a random reference, not proof of identity. */
+  signatureFrame?: { email: string; reference: string };
   values: Record<string, string>;
   images: Record<string, string>;
   attachments: Record<string, { name: string; type: string; data: string }>;
   at: string;
   userAgent: string;
+}
+
+export function isSignatureFieldApplied(field: Field, submission: Submission) {
+  return (
+    !["signature", "signature_block", "initials", "stamp"].includes(field.type) ||
+    submission.appliedFields === undefined ||
+    submission.appliedFields.includes(field.id)
+  );
 }
 
 /** Delegation record (encrypted), stored when a recipient delegates. */
@@ -287,6 +301,7 @@ export const FIELD_SIZE: Record<FieldType, [number, number]> = {
   participation_stamp: [200, 70],
   transaction_number: [200, 16],
 };
+export const SIGNATURE_FRAME_SIZE = [220, 90] as const;
 /** Fields with no recipient assignment. */
 export const UNASSIGNED: FieldType[] = ["link", "transaction_number"];
 /** Fields the system fills (not entered by recipients). */

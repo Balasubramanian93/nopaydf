@@ -38,10 +38,106 @@ function sub(name: string, extra: Partial<Submission> = {}): Submission {
 export async function run() {
   const log: string[] = [];
   try {
-    return await scenario(log);
+    const result = await scenario(log);
+    await frameScenario(log);
+    return result;
   } catch (e) {
     throw new Error(`${(e as Error).message}\n--- progress ---\n${log.join("\n")}`);
   }
+}
+
+async function frameScenario(log: string[]) {
+  const check = (ok: unknown, what: string) => {
+    log.push(`${ok ? "✓" : "✗"} ${what}`);
+    if (!ok) throw new Error(what);
+  };
+  const flow = await import("@/esign/flow");
+  const { validateSignatureFrames } = await import("@/esign/assemble");
+  const pdf = new Uint8Array(await (await fixtures()).text.arrayBuffer());
+  const fields: Field[] = [0, 1].map((recipient) => ({
+    id: `framed-${recipient}`,
+    name: `Signature ${recipient + 1}`,
+    recipient,
+    page: recipient,
+    type: "signature",
+    x0: 50,
+    y0: 500,
+    x1: 290,
+    y1: 600,
+    required: true,
+  }));
+  const sent = await flow.sendAgreement({
+    pdf,
+    files: [{ name: "test.pdf", pages: 3 }],
+    agreementName: "Frame test",
+    message: "",
+    sender: { name: "Sender", email: "sender@example.test" },
+    recipients: ["Alice", "Bob"].map((name, i) => ({
+      name,
+      email: `${name.toLowerCase()}@example.test`,
+      role: "signer",
+      order: i + 1,
+      auth: "email",
+      cc: [],
+    })),
+    cc: [],
+    fields,
+    deadline: new Date(Date.now() + 86_400_000).toISOString(),
+    reminder: "none",
+    attachPdf: false,
+    signatureFrame: true,
+  });
+  const k = keyOf(sent.links[0]!);
+  const alice = await flow.openAgreement(sent.id, k, tokenOf(sent.links[0]!));
+  check(alice.payload?.settings.signatureFrame, "frame setting is encrypted with the agreement");
+  const aliceSub = sub("Alice", {
+    signature: PNG,
+    appliedFields: [fields[0]!.id],
+    signatureFrame: { email: "alice@example.test", reference: crypto.randomUUID() },
+  });
+  await validateSignatureFrames(pdf, alice.payload!, aliceSub, 0);
+  await flow.advance(alice.api, k, alice.payload!, await flow.submit(alice.api, k, 0, aliceSub));
+  const bob = await flow.openAgreement(sent.id, k, tokenOf(sent.links[1]!));
+  const earlier = await flow.documentForSigner(
+    await flow.loadDocument(bob.api, k),
+    bob.api,
+    k,
+    bob.payload!,
+    bob.view,
+  );
+  const { getPdfjs, PDFJS_ASSETS } = await import("@/engine/render");
+  const js = await getPdfjs();
+  const text = async (bytes: Uint8Array) => {
+    const doc = await js.getDocument({ data: bytes.slice(), ...PDFJS_ASSETS }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const content = await (await doc.getPage(i)).getTextContent();
+      pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+    }
+    await doc.destroy();
+    return pages;
+  };
+  const earlierText = (await text(earlier.bytes))[0]!;
+  for (const value of ["Name: Alice", "alice@example.test", aliceSub.signatureFrame!.reference])
+    check(earlierText.includes(value), `later signer sees frame ${value}`);
+  const bobSub = sub("Bob", {
+    signature: PNG,
+    appliedFields: [fields[1]!.id],
+    signatureFrame: { email: "bob@example.test", reference: crypto.randomUUID() },
+  });
+  await validateSignatureFrames(earlier.bytes, bob.payload!, bobSub, 1);
+  await flow.advance(bob.api, k, bob.payload!, await flow.submit(bob.api, k, 1, bobSub));
+  const final = await flow.loadFinal(bob.api, k);
+  const pages = await text(final);
+  check(pages[0]!.includes(aliceSub.signatureFrame!.reference), "final retains Alice's frame");
+  check(pages[1]!.includes(bobSub.signatureFrame!.reference), "final contains Bob's frame");
+  check(
+    pages.slice(3).join(" ").includes("do not independently verify identity"),
+    "audit explains frame references do not verify identity",
+  );
+  const { verifyPdfSignatures } = await import("@/engine/sign");
+  const [seal] = await verifyPdfSignatures(final);
+  check(seal?.intact && seal.signatureValid && seal.coversWholeFile, "framed PDF seal is intact");
 }
 
 async function scenario(log: string[]) {
@@ -99,6 +195,7 @@ async function scenario(log: string[]) {
     }),
     f(-1, "transaction_number", box(2, 50, 370, 260, 16), { required: false }),
   ];
+  fields.push(f(0, "signature", box(0, 50, 400, 170, 42), { required: false }));
   const sent = await flow.sendAgreement({
     pdf,
     files: [{ name: "contract.pdf", pages: 3 }],
@@ -202,6 +299,7 @@ async function scenario(log: string[]) {
     sub("Alice Client", {
       signature: PNG,
       signatureMethod: "drawn",
+      appliedFields: [fields[0]!.id],
       company: "Acme Ltd",
       title: "CEO",
       values: { f3: "alice@acme.test", f4: "true", plan: "Pro", f7: "Yearly" },
@@ -230,6 +328,16 @@ async function scenario(log: string[]) {
     await d.destroy();
     return { text: out.join(" | "), attachments: Object.keys(att ?? {}).length };
   };
+  const firstPageImages = async (bytes: Uint8Array) => {
+    const d = await js.getDocument({ data: bytes.slice() }).promise;
+    const ops = await (await d.getPage(1)).getOperatorList();
+    const count = ops.fnArray.filter(
+      (op) => op === js.OPS.paintImageXObject || op === js.OPS.paintInlineImageXObject,
+    ).length;
+    await d.destroy();
+    return count;
+  };
+  const originalImages = await firstPageImages(pdf);
   const subStatus = async (link: string, i: number) =>
     (
       await fetch(`/api/envelopes/${sent.id}/blobs/sub-${i}`, {
@@ -253,6 +361,10 @@ async function scenario(log: string[]) {
   );
   for (const s of ["alice@acme.test", "Yearly", "Acme Ltd", "CEO", "Alice Client ("])
     check(bob.text.includes(s), `Bob sees Alice's ${s}`);
+  check(
+    (await firstPageImages(bob.seen.bytes)) === originalImages + 1,
+    "Bob sees Alice's applied signature but not her unselected optional signature",
+  );
   check(
     !bob.text.includes("Transaction ID") && !bob.text.includes("Read the terms"),
     "site fields are not drawn twice for Bob",
@@ -367,6 +479,10 @@ async function scenario(log: string[]) {
 
   // The final document.
   const final = await flow.loadFinal(ofr.api, k);
+  check(
+    (await firstPageImages(final)) === originalImages + 1,
+    "final PDF includes only Alice's applied signature",
+  );
   const { verifyPdfSignatures } = await import("@/engine/sign");
   const [seal] = await verifyPdfSignatures(final);
   check(

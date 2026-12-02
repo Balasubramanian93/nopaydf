@@ -16,7 +16,12 @@ import {
 import { signPdf, type Signer } from "@/engine/sign";
 import type { EventNames } from "./flow";
 import type { AgreementView, Field, Payload, Submission } from "./types";
-import { AUTH_LABELS, formatSignDate } from "./types";
+import {
+  AUTH_LABELS,
+  SIGNATURE_FRAME_SIZE,
+  formatSignDate,
+  isSignatureFieldApplied,
+} from "./types";
 
 const WIN_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
 export const safe = (s: string) =>
@@ -91,6 +96,76 @@ function wrap(text: string, font: PDFFont, size: number, w: number) {
   return lines;
 }
 
+function frameLayout(box: Box, font: PDFFont, sub: Submission, when: string, field: Field) {
+  if (!sub.signatureFrame?.email || !sub.signatureFrame.reference || !sub.name.trim() || !when)
+    throw new Error(
+      `Signature frame for "${field.name}" is missing signer details or completion time.`,
+    );
+  if (
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sub.signatureFrame.email) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      sub.signatureFrame.reference,
+    )
+  )
+    throw new Error(`Signature frame for "${field.name}" has invalid signer details or reference.`);
+  const date = new Date(when);
+  if (Number.isNaN(date.getTime()))
+    throw new Error(`Signature frame for "${field.name}" has an invalid completion time.`);
+  if (box.w < SIGNATURE_FRAME_SIZE[0] || box.h < SIGNATURE_FRAME_SIZE[1])
+    throw new Error(`Signature frame for "${field.name}" is too small. Contact the sender.`);
+  const rows = [
+    "NoPayDF Sign",
+    `Name: ${sub.name}`,
+    `Email (provided by signer): ${sub.signatureFrame.email}`,
+    `Signed: ${date.toISOString().replace("T", " ").replace("Z", " UTC")}`,
+    `Reference: ${sub.signatureFrame.reference}`,
+    ...(field.type === "signature_block" && sub.title ? [`Title: ${sub.title}`] : []),
+    ...(field.type === "signature_block" && sub.company ? [`Company: ${sub.company}`] : []),
+  ];
+  const lines: string[] = [];
+  for (const row of rows) {
+    if (safe(row) !== row)
+      throw new Error(`Signature frame for "${field.name}" contains unsupported characters.`);
+    let line = "";
+    for (const ch of row) {
+      if (font.widthOfTextAtSize(line + ch, 6) > box.w - 8 && line) {
+        lines.push(line);
+        line = "";
+      }
+      line += ch;
+    }
+    lines.push(line);
+  }
+  const height = 5 + lines.length * 7;
+  if (height + 24 > box.h)
+    throw new Error(
+      `The details for signature frame "${field.name}" do not fit. Shorten them or contact the sender to enlarge the field.`,
+    );
+  return { lines, height };
+}
+
+/** Validate before completing a participant so an oversized frame cannot block final filing. */
+export async function validateSignatureFrames(
+  bytes: Uint8Array,
+  payload: Payload,
+  sub: Submission,
+  recipient: number,
+) {
+  if (!payload.settings.signatureFrame) return;
+  const fields = payload.fields.filter(
+    (f) =>
+      f.recipient === recipient &&
+      (f.type === "signature" || f.type === "signature_block") &&
+      isSignatureFieldApplied(f, sub) &&
+      sub.signature,
+  );
+  if (!fields.length) return;
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const field of fields)
+    frameLayout(upright(doc.getPage(field.page), field), font, sub, sub.at, field);
+}
+
 async function embedDataUrl(doc: PDFDocument, cache: Map<string, PDFImage>, url: string) {
   let img = cache.get(url);
   if (!img) {
@@ -149,6 +224,29 @@ export async function stampFields(
       rotate: box.rotate,
     });
   };
+  const framedSignature = async (
+    page: PDFPage,
+    box: Box,
+    f: Field,
+    sub: Submission,
+    when: string,
+  ) => {
+    const { lines, height } = frameLayout(box, font, sub, when, f);
+    const origin = at(box, 0, 0);
+    page.drawRectangle({
+      ...origin,
+      width: box.w,
+      height: box.h,
+      rotate: box.rotate,
+      borderColor: rgb(0.35, 0.35, 0.4),
+      borderWidth: 0.5,
+    });
+    await image(page, box, sub.signature!, height);
+    lines.forEach((line, i) => {
+      const p = at(box, 4, 3 + (lines.length - 1 - i) * 7);
+      page.drawText(line, { ...p, size: 6, font, color: ink, rotate: box.rotate });
+    });
+  };
 
   for (const f of payload.fields) {
     const page = doc.getPage(f.page);
@@ -174,17 +272,31 @@ export async function stampFields(
     const sub = subs[f.recipient];
     const rec = payload.recipients[f.recipient];
     const vr = view.recipients[f.recipient];
-    if (!sub || !rec) continue;
+    if (!sub || !rec || !isSignatureFieldApplied(f, sub)) continue;
+    if (
+      sub.appliedFields?.includes(f.id) &&
+      (((f.type === "signature" || f.type === "signature_block") && !sub.signature) ||
+        (f.type === "initials" && !sub.initials) ||
+        (f.type === "stamp" && !(sub.images[f.id] ?? sub.stamp)))
+    )
+      throw new Error(`The applied field "${f.name}" has no signature image.`);
     const when = vr?.completedAt;
     switch (f.type) {
       case "signature":
         if (sub.signature) {
-          await image(page, box, sub.signature, 9);
-          caption(page, box, signatureCaption(sub.name, when));
+          if (payload.settings.signatureFrame) await framedSignature(page, box, f, sub, when ?? "");
+          else {
+            await image(page, box, sub.signature, 9);
+            caption(page, box, signatureCaption(sub.name, when));
+          }
         }
         break;
       case "signature_block": {
         if (!sub.signature) break;
+        if (payload.settings.signatureFrame) {
+          await framedSignature(page, box, f, sub, when ?? "");
+          break;
+        }
         const extra = [
           `Email: ${rec.email}`,
           ...(sub.title ? [`Title: ${sub.title}`] : []),
@@ -538,6 +650,22 @@ export async function appendAuditReport(
     line(ev.text, { size: 9.5, x: M + 14 });
     if (ev.sub) line(ev.sub, { size: 8, color: muted, x: M + 14 });
     y -= 8;
+  }
+  if (payload.settings.signatureFrame) {
+    for (const sub of subs) {
+      if (!sub?.signatureFrame) continue;
+      line(`Signature frame reference: ${sub.signatureFrame.reference}`, { size: 8 });
+      line(`Signer-provided name and email: ${sub.name} (${sub.signatureFrame.email})`, {
+        size: 8,
+        color: muted,
+        gap: 4,
+      });
+    }
+    line("Signature frame details and reference IDs do not independently verify identity.", {
+      size: 8,
+      color: muted,
+      gap: 4,
+    });
   }
   if (view.docHash)
     line(`Original document SHA-256: ${view.docHash}`, { size: 7.5, color: muted, gap: 4 });

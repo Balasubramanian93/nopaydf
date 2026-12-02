@@ -38,6 +38,7 @@ import {
   FIELD_SIZE,
   REMINDER_LABELS,
   ROLE_LABELS,
+  SIGNATURE_FRAME_SIZE,
   SIGNER_COLORS,
   UNASSIGNED,
   VALIDATION_LABELS,
@@ -127,6 +128,7 @@ function SendPage() {
   const [deadline, setDeadline] = useState(isoDate(new Date(Date.now() + 30 * 86_400_000)));
   const [reminder, setReminder] = useState<ReminderFrequency | "none">("none");
   const [attachPdf, setAttachPdf] = useState(false);
+  const [signatureFrame, setSignatureFrame] = useState(false);
   const [fields, setFields] = useState<Draft[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Awaited<
@@ -245,14 +247,29 @@ function SendPage() {
     try {
       let pdf = merged;
       const extra: Field[] = [];
+      let extraPages = 0;
       if (missing.length) {
         const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
         const d = await PDFDocument.load(pdf, { updateMetadata: false });
         const font = await d.embedFont(StandardFonts.Helvetica);
-        const page = d.addPage([612, 792]);
-        page.drawText("Signatures", { x: 54, y: 730, size: 16, font, color: rgb(0.1, 0.1, 0.12) });
+        let page = d.addPage([612, 792]);
+        extraPages++;
+        const heading = () =>
+          page.drawText("Signatures", {
+            x: 54,
+            y: 730,
+            size: 16,
+            font,
+            color: rgb(0.1, 0.1, 0.12),
+          });
+        heading();
         missing.forEach((i, k) => {
-          const y = 640 - k * 100;
+          if (signatureFrame && k > 0 && k % 5 === 0) {
+            page = d.addPage([612, 792]);
+            extraPages++;
+            heading();
+          }
+          const y = signatureFrame ? 620 - (k % 5) * 120 : 640 - k * 100;
           page.drawLine({
             start: { x: 54, y },
             end: { x: 300, y },
@@ -268,7 +285,7 @@ function SendPage() {
             x0: 54,
             y0: y,
             x1: 300,
-            y1: y + 64,
+            y1: y + (signatureFrame ? SIGNATURE_FRAME_SIZE[1] : 64),
             required: true,
           });
         });
@@ -282,6 +299,23 @@ function SendPage() {
         if (!vps.has(f.page))
           vps.set(f.page, (await doc.getPage(f.page + 1)).getViewport({ scale: 1 }));
       await doc.destroy();
+      if (signatureFrame) {
+        for (const f of fields) {
+          if (f.type !== "signature" && f.type !== "signature_block") continue;
+          const vp = vps.get(f.page)!;
+          if (
+            f.w < SIGNATURE_FRAME_SIZE[0] ||
+            f.h < SIGNATURE_FRAME_SIZE[1] ||
+            f.x < 0 ||
+            f.y < 0 ||
+            f.x + f.w > vp.width ||
+            f.y + f.h > vp.height
+          )
+            throw new Error(
+              `Signature frame "${f.name}" must fit on the page and be at least ${SIGNATURE_FRAME_SIZE[0]} × ${SIGNATURE_FRAME_SIZE[1]} points. Resize or move the field.`,
+            );
+        }
+      }
       const out: Field[] = [
         ...fields.map(({ x, y, w, h, ...f }) => ({
           ...f,
@@ -294,7 +328,7 @@ function SendPage() {
         pdf,
         files: docs
           .map((d) => ({ name: d.file.name, pages: d.pages }))
-          .concat(extra.length ? [{ name: "Signatures.pdf", pages: 1 }] : []),
+          .concat(extra.length ? [{ name: "Signatures.pdf", pages: extraPages }] : []),
         agreementName: name.trim(),
         message: message.trim(),
         sender: { name: sender.name.trim(), email: sender.email.trim() },
@@ -322,6 +356,7 @@ function SendPage() {
           : new Date(Date.now() + 365 * 86_400_000).toISOString(),
         reminder,
         attachPdf,
+        signatureFrame,
       });
       setResult(r);
       setPhase("sent");
@@ -811,6 +846,17 @@ function SendPage() {
                   </span>
                   <Switch checked={attachPdf} onCheckedChange={setAttachPdf} />
                 </label>
+                <label className="flex items-start justify-between gap-3 text-sm">
+                  <span>
+                    Add a signature frame
+                    <span className="block text-xs text-muted-foreground">
+                      Show the signer-provided name and email, server signing time and a reference
+                      ID on each signature. These details do not verify identity. The frame
+                      currently supports Western European characters only.
+                    </span>
+                  </span>
+                  <Switch checked={signatureFrame} onCheckedChange={setSignatureFrame} />
+                </label>
               </section>
               <Button className="w-full" size="lg" disabled={!composeValid} onClick={toAuthoring}>
                 Preview & add fields
@@ -834,6 +880,7 @@ function SendPage() {
               role: m.role,
             }))}
             fields={fields}
+            signatureFrame={signatureFrame}
             setFields={setFields}
             busy={busy}
             onBack={() => setPhase("compose")}
@@ -899,6 +946,7 @@ function Authoring({
   bytes,
   recipients,
   fields,
+  signatureFrame,
   setFields,
   busy,
   onBack,
@@ -907,6 +955,7 @@ function Authoring({
   bytes: Uint8Array;
   recipients: { name: string; email: string; color: string; role: Role }[];
   fields: Draft[];
+  signatureFrame: boolean;
   setFields: (f: Draft[] | ((f: Draft[]) => Draft[])) => void;
   busy: boolean;
   onBack(): void;
@@ -997,6 +1046,12 @@ function Authoring({
         <p className="text-xs text-muted-foreground">
           Click the document to place the field. Drag to move; drag the corner to resize.
         </p>
+        {signatureFrame && (
+          <p className="text-xs text-muted-foreground">
+            Signature frames need at least {SIGNATURE_FRAME_SIZE[0]} × {SIGNATURE_FRAME_SIZE[1]}{" "}
+            points.
+          </p>
+        )}
       </aside>
 
       <div
@@ -1029,9 +1084,10 @@ function Authoring({
       >
         <PdfPages
           bytes={bytes}
-          onPageClick={(page, x, y) => {
+          onPageClick={(page, x, y, vp) => {
             if (drag.current) return;
-            const [w, h] = FIELD_SIZE[type];
+            const framed = signatureFrame && (type === "signature" || type === "signature_block");
+            const [w, h] = framed ? SIGNATURE_FRAME_SIZE : FIELD_SIZE[type];
             const id = uid();
             const unassigned = UNASSIGNED.includes(type);
             const radioGroup =
@@ -1047,8 +1103,8 @@ function Authoring({
                 recipient: unassigned ? -1 : who,
                 page,
                 type,
-                x: x - w / 2,
-                y: y - h / 2,
+                x: framed ? Math.max(0, Math.min(vp.width - w, x - w / 2)) : x - w / 2,
+                y: framed ? Math.max(0, Math.min(vp.height - h, y - h / 2)) : y - h / 2,
                 w,
                 h,
                 required: ![
@@ -1121,11 +1177,13 @@ function Authoring({
                       color,
                     }}
                   >
-                    {f.type === "checkbox"
-                      ? "☐"
-                      : f.type === "radio"
-                        ? "○"
-                        : `${FIELD_LABELS[f.type]}${f.required ? " *" : ""}`}
+                    {signatureFrame && (f.type === "signature" || f.type === "signature_block")
+                      ? `${FIELD_LABELS[f.type]} with frame${f.required ? " *" : ""}`
+                      : f.type === "checkbox"
+                        ? "☐"
+                        : f.type === "radio"
+                          ? "○"
+                          : `${FIELD_LABELS[f.type]}${f.required ? " *" : ""}`}
                     <span
                       className="absolute bottom-0 right-0 size-2.5 cursor-se-resize"
                       style={{ background: color }}

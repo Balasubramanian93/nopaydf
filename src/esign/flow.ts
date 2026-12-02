@@ -63,6 +63,7 @@ export interface NewAgreement {
   deadline: string;
   reminder: ReminderFrequency | "none";
   attachPdf: boolean;
+  signatureFrame?: boolean;
   /** Date format for "Date of signing"; defaults to the sender's browser locale. */
   locale?: string;
 }
@@ -163,6 +164,7 @@ export async function sendAgreement(a: NewAgreement) {
       deadline: a.deadline,
       reminder: a.reminder,
       attachPdf: a.attachPdf,
+      ...(a.signatureFrame ? { signatureFrame: true } : {}),
       locale: a.locale ?? navigator.language,
     },
   };
@@ -260,6 +262,56 @@ export const loadDocument = async (api: AgreementApi, k: string) =>
 export const loadFinal = async (api: AgreementApi, k: string) =>
   decrypt(k, await api.getBlob("final"));
 
+async function loadSubmission(api: AgreementApi, k: string, index: number): Promise<Submission> {
+  try {
+    const sub = await decryptJSON<Submission>(k, await api.getBlob(`sub-${index}`));
+    if (
+      !sub ||
+      typeof sub !== "object" ||
+      sub.version !== 2 ||
+      typeof sub.name !== "string" ||
+      !sub.values ||
+      typeof sub.values !== "object" ||
+      Array.isArray(sub.values) ||
+      Object.values(sub.values).some((value) => typeof value !== "string") ||
+      !sub.images ||
+      typeof sub.images !== "object" ||
+      Array.isArray(sub.images) ||
+      Object.values(sub.images).some((value) => typeof value !== "string") ||
+      !sub.attachments ||
+      typeof sub.attachments !== "object" ||
+      Array.isArray(sub.attachments) ||
+      Object.values(sub.attachments).some(
+        (attachment) =>
+          !attachment ||
+          typeof attachment !== "object" ||
+          typeof attachment.name !== "string" ||
+          typeof attachment.type !== "string" ||
+          typeof attachment.data !== "string",
+      ) ||
+      (sub.appliedFields !== undefined &&
+        (!Array.isArray(sub.appliedFields) ||
+          sub.appliedFields.some((field) => typeof field !== "string"))) ||
+      (sub.signatureFrame !== undefined &&
+        (!sub.signatureFrame ||
+          typeof sub.signatureFrame !== "object" ||
+          typeof sub.signatureFrame.email !== "string" ||
+          typeof sub.signatureFrame.reference !== "string")) ||
+      [sub.title, sub.company, sub.signature, sub.initials, sub.stamp].some(
+        (value) => value !== undefined && typeof value !== "string",
+      )
+    )
+      throw new Error("The participant's submission is invalid.");
+    return sub;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Unknown error.";
+    throw new Error(
+      `Could not load participant ${index + 1}'s submission: ${detail} Please try again or contact the sender.`,
+      { cause: error },
+    );
+  }
+}
+
 /**
  * What earlier steps entered, for the recipient whose turn it is (as in Acrobat
  * Sign, later participants see earlier signatures and values). The relay only
@@ -278,11 +330,9 @@ export async function loadEarlierSubmissions(
     payload.recipients.map(async (_, i) => {
       const r = view.recipients[i];
       if (!active || !r || r.status !== "completed" || r.order >= me.order) return null;
-      try {
-        return await decryptJSON<Submission>(k, await api.getBlob(`sub-${i}`));
-      } catch {
-        return null;
-      }
+      if (!r.completedAt)
+        throw new Error(`Participant ${i + 1}'s completion time is missing. Please try again.`);
+      return loadSubmission(api, k, i);
     }),
   );
 }
@@ -384,13 +434,16 @@ export async function finalize(
   onStep?: (s: string) => void,
 ) {
   if (view.status === "completed") return view;
+  if (
+    view.status !== "out_for_signature" ||
+    !view.recipients.length ||
+    payload.recipients.length !== view.recipients.length ||
+    view.recipients.some((r) => r.status !== "completed" || !r.completedAt)
+  )
+    throw new Error("Cannot file the agreement until every participant has completed their part.");
   onStep?.("Preparing the final agreement");
   const original = await loadDocument(api, k);
-  const subs = await Promise.all(
-    payload.recipients.map(async (_, i) =>
-      decryptJSON<Submission>(k, await api.getBlob(`sub-${i}`)).catch(() => null),
-    ),
-  );
+  const subs = await Promise.all(payload.recipients.map((_, i) => loadSubmission(api, k, i)));
   const names = await eventNames(k, payload, view);
   const { buildFinal } = await import("./assemble");
   onStep?.("Certifying");

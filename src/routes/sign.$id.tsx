@@ -43,6 +43,7 @@ import {
   AUTH_LABELS,
   FIELD_LABELS,
   formatSignDate,
+  isSignatureFieldApplied,
   ROLE_BUTTON,
   ROLE_LABELS,
   ROLE_PAST,
@@ -140,7 +141,18 @@ function SignPage() {
         {s.phase === "loading" && (
           <p className="py-24 text-center text-muted-foreground">Opening agreement…</p>
         )}
-        {s.phase === "error" && <Notice title="Can't open this agreement" body={s.message} />}
+        {s.phase === "error" && (
+          <Notice title="Can't open this agreement" body={s.message}>
+            <Button
+              onClick={() => {
+                setS({ phase: "loading" });
+                void load();
+              }}
+            >
+              Try again
+            </Button>
+          </Notice>
+        )}
         {s.phase === "auth" && (
           <AuthGate
             api={s.api}
@@ -271,6 +283,7 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
   );
 
   const [name, setName] = useState(recipient?.name ?? "");
+  const [frameEmail, setFrameEmail] = useState("");
   const [company, setCompany] = useState("");
   const [jobTitle, setJobTitle] = useState("");
   const [sig, setSig] = useState<{ src: string; method: "typed" | "drawn" | "image" }>();
@@ -335,6 +348,9 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
   const invalid = mine.filter((f) => !done(f) && !f.required);
   const needsName =
     active && !mine.some((f) => f.type === "signature" || f.type === "signature_block");
+  const hasFrameFields =
+    !!payload.settings.signatureFrame &&
+    mine.some((f) => f.type === "signature" || f.type === "signature_block");
 
   const focusField = (i: number) => {
     const f = mine[i];
@@ -409,7 +425,13 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
       return void toast.error("Complete all required fields first.");
     }
     if (invalid.length) return void toast.error("Some fields don't have a valid value yet.");
+    const framing =
+      hasFrameFields &&
+      mine.some((f) => (f.type === "signature" || f.type === "signature_block") && applied[f.id]);
+    if (framing && (!name.trim() || !VALIDATORS.email(frameEmail.trim())))
+      return void toast.error("Enter your name and email for the signature frame.");
     setBusy("Submitting");
+    let submitted = false;
     try {
       const vals: Record<string, string> = { ...values };
       for (const f of payload.fields)
@@ -423,18 +445,29 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
         ...(sig ? { signature: sig.src, signatureMethod: sig.method } : {}),
         ...(ini ? { initials: ini } : {}),
         ...(stamp ? { stamp } : {}),
+        appliedFields: mine.filter((f) => applied[f.id]).map((f) => f.id),
+        ...(framing
+          ? { signatureFrame: { email: frameEmail.trim(), reference: crypto.randomUUID() } }
+          : {}),
         values: vals,
         images,
         attachments: files,
         at: new Date().toISOString(),
         userAgent: navigator.userAgent.slice(0, 300),
       };
+      if (framing) {
+        if (!doc) throw new Error("The document is unavailable. Reload and try again.");
+        const { validateSignatureFrames } = await import("@/esign/assemble");
+        await validateSignatureFrames(doc, payload, sub, me);
+      }
       const { submit, advance } = await import("@/esign/flow");
       const v = await submit(api, k, me, sub);
+      submitted = true;
       await advance(api, k, payload, v, setBusy);
       reload();
     } catch (e) {
       toast.error((e as Error).message);
+      if (submitted) reload();
     } finally {
       setBusy("");
     }
@@ -656,6 +689,31 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
             </p>
           </div>
         )}
+        {active && hasFrameFields && (
+          <section className="mx-auto mb-4 max-w-3xl space-y-3 rounded-xl border bg-card p-4 text-sm">
+            <h2 className="font-semibold">Signature frame details</h2>
+            <p className="text-xs text-muted-foreground">
+              Your name and email will appear in the signed document. The email is provided by you;
+              the frame and reference ID do not independently verify your identity. Frame text
+              currently supports Western European characters only.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="frame-name">Your name</Label>
+                <Input id="frame-name" value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="frame-email">Your email</Label>
+                <Input
+                  id="frame-email"
+                  type="email"
+                  value={frameEmail}
+                  onChange={(e) => setFrameEmail(e.target.value)}
+                />
+              </div>
+            </div>
+          </section>
+        )}
         {doc && (
           <PdfPages
             bytes={doc}
@@ -707,7 +765,7 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
                       );
                     const mineHere = f.recipient === me && active;
                     const by = earlier[f.recipient];
-                    if (!mineHere && by)
+                    if (!mineHere && by && isSignatureFieldApplied(f, by))
                       // Already drawn onto the page (read-only); this only labels it.
                       return (
                         <div
@@ -763,6 +821,9 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
                       case "stamp": {
                         const img =
                           f.type === "initials" ? ini : f.type === "stamp" ? stamp : sig?.src;
+                        const framed =
+                          hasFrameFields &&
+                          (f.type === "signature" || f.type === "signature_block");
                         return (
                           <div key={f.id} className="absolute" style={style}>
                             {tag}
@@ -770,7 +831,11 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
                               type="button"
                               {...common}
                               style={{ borderColor: color, inset: 0, position: "absolute" }}
-                              className={cn(base, "justify-center bg-amber-50/70")}
+                              className={cn(
+                                base,
+                                "justify-center bg-amber-50/70",
+                                framed && "flex-col overflow-hidden",
+                              )}
                               onClick={() => {
                                 if (applied[f.id]) return setApplied({ ...applied, [f.id]: false });
                                 if (img) return setApplied({ ...applied, [f.id]: true });
@@ -786,11 +851,27 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
                               }}
                             >
                               {applied[f.id] && img ? (
-                                <img
-                                  src={img}
-                                  alt={f.type}
-                                  className="h-full w-full object-contain"
-                                />
+                                <>
+                                  <img
+                                    src={img}
+                                    alt={f.type}
+                                    className={cn(
+                                      "w-full object-contain",
+                                      framed ? "min-h-0 flex-1" : "h-full",
+                                    )}
+                                  />
+                                  {framed && (
+                                    <span className="w-full px-1 text-left text-[6px] leading-tight text-black">
+                                      NoPayDF Sign
+                                      <br />
+                                      Name: {name}
+                                      <br />
+                                      Email: {frameEmail || "(enter above)"}
+                                      <br />
+                                      Signing time and reference added on completion
+                                    </span>
+                                  )}
+                                </>
                               ) : (
                                 <span
                                   className="flex items-center gap-1 font-medium"
@@ -801,7 +882,9 @@ function Esign({ api, view, payload, doc, k, earlier, reload }: Ready & { reload
                                     ? "Click here to initial"
                                     : f.type === "stamp"
                                       ? "Click here to add stamp"
-                                      : "Click here to sign"}
+                                      : framed
+                                        ? "Click here to sign (with frame)"
+                                        : "Click here to sign"}
                                 </span>
                               )}
                             </button>
