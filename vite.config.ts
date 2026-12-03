@@ -95,6 +95,9 @@ export default defineConfig({
         globIgnores: ["vendor/**"],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: "/index.html",
+        // /api/* is the signing relay, never the app: links that open it
+        // directly (e.g. "stop reminders" in emails) must reach the server.
+        navigateFallbackDenylist: [/^\/api\//],
       },
     }),
   ],
