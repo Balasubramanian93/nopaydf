@@ -182,3 +182,55 @@ describe("signing submission loading", () => {
     expect(api.getBlob).not.toHaveBeenCalled();
   });
 });
+
+describe("sending when email fails", () => {
+  it("keeps the links when the email provider refuses the invitation", async () => {
+    const relay = await import("../../netlify/lib/esign");
+    const kv = relay.memoryKV();
+    const env = {
+      kv,
+      seal: relay.sealFrom(kv, {}),
+      mailKey: relay.mailKeyFrom(kv),
+      origin: "https://nopaydf.test",
+      sendMail: async () => {
+        throw new Error("Email failed (403)");
+      },
+    };
+    vi.stubGlobal("location", { origin: "https://nopaydf.test" });
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+      relay.handle(new Request(new URL(input, "https://nopaydf.test"), init), env),
+    );
+    try {
+      const { sendAgreement } = await import("./flow");
+      const sent = await sendAgreement({
+        pdf: new Uint8Array([37, 80, 68, 70]),
+        files: [{ name: "lease.pdf", pages: 1 }],
+        agreementName: "Lease",
+        message: "",
+        sender: { name: "Agent", email: "agent@example.test" },
+        recipients: [1, 2].map((order) => ({
+          name: `Party ${order}`,
+          email: `party${order}@example.test`,
+          role: "signer" as const,
+          order,
+          auth: "email" as const,
+          cc: [],
+        })),
+        cc: [],
+        fields: [],
+        deadline: "",
+        reminder: "none",
+        attachPdf: false,
+      });
+      expect(sent.emailed).toBe(false);
+      expect(sent.mailError).toMatch(/Email failed \(403\)/);
+      expect(sent.links).toHaveLength(2);
+      expect(sent.manageLink).toContain("/envelope/");
+      // The agreement really is out for signature, so these links work.
+      const meta = (await kv.getJSON<{ status: string }>(`env/${sent.id}/meta`))!.value;
+      expect(meta.status).toBe("out_for_signature");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

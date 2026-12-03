@@ -899,7 +899,9 @@ function SendPage() {
                 <p className="text-sm text-muted-foreground">
                   {result.emailed
                     ? "Recipients are emailed when it's their turn."
-                    : "Email isn't set up on this server — copy each recipient's link below and send it to them."}
+                    : result.mailError
+                      ? `We couldn't email the first recipients (${result.mailError}). Copy each recipient's link below and send it to them.`
+                      : "Email isn't set up on this server — copy each recipient's link below and send it to them."}
                 </p>
               </div>
             </div>

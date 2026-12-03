@@ -179,26 +179,36 @@ export async function sendAgreement(a: NewAgreement) {
       ? { reminder: a.reminder, sealedLinks: recipients.map((r) => r.sealedLink) }
       : {},
   );
-  let emailed = await api.sendMail({
-    kind: "invite",
-    title,
-    from: a.sender.name,
-    to: sent.active.map((i) => ({
-      name: a.recipients[i]!.name,
-      email: a.recipients[i]!.email,
-      link: links[i]!,
-      role: a.recipients[i]!.role,
-      note: noteFor(a.message, a.recipients[i]!.privateMessage),
-    })),
-  });
-  if (emailed && ccEmails.length)
+  // The agreement is out for signature now. If email fails from here on, the
+  // sender still needs the links (their keys exist only in this browser), so
+  // report the failure instead of throwing them away.
+  let emailed = false;
+  let mailError: string | undefined;
+  try {
     emailed = await api.sendMail({
-      kind: "cc_sent",
+      kind: "invite",
       title,
       from: a.sender.name,
-      to: ccEmails.map((email, i) => ({ email, link: ccLinks[i]! })),
+      to: sent.active.map((i) => ({
+        name: a.recipients[i]!.name,
+        email: a.recipients[i]!.email,
+        link: links[i]!,
+        role: a.recipients[i]!.role,
+        note: noteFor(a.message, a.recipients[i]!.privateMessage),
+      })),
     });
-  return { id, links, ccLinks, manageLink, emailed, recipients: a.recipients };
+    if (emailed && ccEmails.length)
+      emailed = await api.sendMail({
+        kind: "cc_sent",
+        title,
+        from: a.sender.name,
+        to: ccEmails.map((email, i) => ({ email, link: ccLinks[i]! })),
+      });
+  } catch (e) {
+    emailed = false;
+    mailError = (e as Error).message;
+  }
+  return { id, links, ccLinks, manageLink, emailed, mailError, recipients: a.recipients };
 }
 
 // ---------- opening ----------
