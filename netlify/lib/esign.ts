@@ -669,7 +669,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
 
     // POST /api/envelopes — create a draft agreement.
     if (parts[0] === "envelopes" && parts.length === 1 && req.method === "POST") {
-      const b = (await req.json()) as {
+      const b = (await req.json().catch(() => null)) as {
         deadline?: string;
         ownerTokenHash?: string;
         viewerTokenHashes?: string[];
@@ -681,7 +681,8 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           tokenHash?: string;
           auth?: { method?: string; secretHash?: string; sealedEmail?: string };
         }[];
-      };
+      } | null;
+      if (!b) return fail(400, "Invalid agreement.");
       const rs = b.recipients ?? [];
       const viewers = b.viewerTokenHashes ?? [];
       if (
@@ -1375,17 +1376,23 @@ export async function handle(req: Request, env: Env): Promise<Response> {
               content: body["pdf"] as string,
             },
           ];
-        for (const t of valid) {
-          const mail = buildMail(kind, {
-            title: String(t.title ?? body["title"] ?? "an agreement"),
-            from: String(t.from ?? body["from"] ?? "Someone"),
-            name: String(t.name ?? ""),
-            link: t.link,
-            ...(t.note || body["message"] ? { note: String(t.note ?? body["message"]) } : {}),
-            role: ROLES.find((r) => r === (t.role ?? body["role"])) ?? "signer",
-            ...(typeof body["between"] === "string" ? { between: body["between"] } : {}),
-          });
-          await env.sendMail({ to: t.email!, ...mail, ...(attachments ? { attachments } : {}) });
+        try {
+          for (const t of valid) {
+            const mail = buildMail(kind, {
+              title: String(t.title ?? body["title"] ?? "an agreement"),
+              from: String(t.from ?? body["from"] ?? "Someone"),
+              name: String(t.name ?? ""),
+              link: t.link,
+              ...(t.note || body["message"] ? { note: String(t.note ?? body["message"]) } : {}),
+              role: ROLES.find((r) => r === (t.role ?? body["role"])) ?? "signer",
+              ...(typeof body["between"] === "string" ? { between: body["between"] } : {}),
+            });
+            await env.sendMail({ to: t.email!, ...mail, ...(attachments ? { attachments } : {}) });
+          }
+        } catch (e) {
+          // The mail provider refused the send. Surface its (controlled) status
+          // so the sender can fall back to sharing the links by hand.
+          return fail(502, (e as Error).message);
         }
         return mutate((mm) => {
           mm.mailCount += valid.length;
@@ -1403,7 +1410,9 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     }
     return fail(404, "Not found.");
   } catch (e) {
-    return fail(500, `Server error: ${(e as Error).message}`);
+    // Don't leak internal exception text to the client; log it server-side.
+    console.error("esign relay error", e);
+    return fail(500, "Server error.");
   }
 }
 

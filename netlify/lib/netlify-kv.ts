@@ -2,8 +2,16 @@
 import { getStore } from "@netlify/blobs";
 import type { KV, Mail } from "./esign";
 
+/**
+ * EU data residency: envelopes are held in Frankfurt. Site-wide stores don't
+ * follow the Functions region and default to us-east-2, so the region is set
+ * here, on the one store every read, write, list and delete goes through.
+ * Changing it does not move existing data.
+ */
+const REGION = "eu-central-1";
+
 export function netlifyKV(): KV {
-  const store = getStore({ name: "esign", consistency: "strong" });
+  const store = getStore({ name: "esign", consistency: "strong", region: REGION });
   return {
     async getBytes(key) {
       const b = await store.get(key, { type: "arrayBuffer" });

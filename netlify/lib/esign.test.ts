@@ -621,4 +621,20 @@ describe("agreement relay (Acrobat Sign model)", () => {
     expect(await cleanup(t.kv, t.now())).toBe(30);
     expect(await t.kv.keys(`env/${ids[0]}/`)).toEqual([]);
   }, 60_000);
+
+  it("rejects malformed JSON with a clean 400 and no internal error text", async () => {
+    const t = setup();
+    const r = await handle(
+      new Request("https://nopaydf.test/api/envelopes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{bad json",
+      }),
+      t.env,
+    );
+    expect(r.status).toBe(400);
+    const msg = ((await r.json()) as { error?: string }).error ?? "";
+    expect(msg).toBe("Invalid agreement.");
+    expect(msg).not.toMatch(/JSON|position|Server error/i);
+  });
 });
